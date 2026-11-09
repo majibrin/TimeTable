@@ -15,12 +15,12 @@ This system automates the generation of academic lecture timetables for the Facu
 
 | Layer | Technology |
 |-------|-----------|
-| Backend | Django 5.2.3, Django REST Framework |
+| Backend | Django 6.1.3, Django REST Framework |
 | Frontend | React + Vite |
 | Database | SQLite (development), PostgreSQL (production) |
 | Auth | JWT via djangorestframework-simplejwt |
 | Algorithm | Simulated Annealing |
-| Dev Environment | Windows / VS Code |
+| Dev Environment | Windows / VS Code, Android / Termux|
 | Version Control | Git, GitHub |
 
 ---
@@ -224,8 +224,10 @@ The recommended production layout is Railway for Django/PostgreSQL and Vercel fo
 
 | Username | Password | Role |
 |----------|----------|------|
-| superadmin | super1234 | Super Admin |
-| scheduleradmin | admin1234 | Timetable Officer |
+| superadmin | ******** | Super Admin |
+| timetableofficer | ******** | Timetable Officer |
+| computerscience | ******** | Department |
+| mukhtar | ******** | Student |
 
 ---
 
@@ -275,6 +277,6 @@ LTA,500
 
 ## Developer
 
-**Muhammad** — Final Year B.Sc. Computer Science Student
+**Muhammad Abdullahi Jibrin** — Final Year B.Sc. Computer Science Student
 Gombe State University, 2025/2026 Academic Session
 GitHub: [@majibrin](https://github.com/majibrin)
