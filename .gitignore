@@ -80,3 +80,10 @@ pnpm-debug.log*
 .nuxt/
 .cache/
 
+
+# Backend generated files
+/backend/staticfiles/
+/backend/media/
+*.sqlite3-*
+.env.*
+!.env.example
