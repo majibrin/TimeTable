@@ -1,3 +1,4 @@
+import { logoutUser } from '../context/AuthActions';
 import React, { useState, useEffect } from 'react';
 import API from '../api/client';
 import TimetableGrid from '../components/TimetableGrid';
@@ -374,7 +375,7 @@ export default function OfficerDashboard() {
     }
   };
 
-  const handleLogout = () => { localStorage.removeItem('token'); window.location.href = '/login'; };
+  const handleLogout = () => { void logoutUser(); };
 
   const pendingCourses = courses.filter(c => c.status === 'PENDING');
   const pendingVenues = venues.filter(v => v.status === 'PENDING');

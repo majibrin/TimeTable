@@ -1,3 +1,4 @@
+import { logoutUser } from '../context/AuthActions';
 import React, { useState, useEffect, useCallback } from 'react';
 import API from '../api/client';
 import TimetableGrid from '../components/TimetableGrid';
@@ -113,7 +114,7 @@ export default function StudentDashboard() {
     });
   };
 
-  const handleLogout = () => { localStorage.removeItem('token'); window.location.href = '/login'; };
+  const handleLogout = () => { void logoutUser(); };
 
   return (
     <div className="min-h-screen bg-slate-50">
