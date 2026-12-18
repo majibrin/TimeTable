@@ -1,6 +1,12 @@
 from django.db import models
 from django.contrib.auth.models import AbstractUser
 
+from .managers import (
+    UserManager,
+    normalize_email_address,
+    normalize_phone_number,
+)
+
 
 LEVEL_CHOICES = [
     ("100L", "100 Level"),
@@ -22,7 +28,10 @@ class Faculty(models.Model):
 class Department(models.Model):
     name = models.CharField(max_length=100, unique=True)
     code = models.CharField(max_length=10, unique=True)
-    faculty = models.ForeignKey(Faculty, on_delete=models.CASCADE)
+    faculty = models.ForeignKey(
+        Faculty,
+        on_delete=models.CASCADE
+    )
 
     def __str__(self):
         return f"{self.name} ({self.code})"
@@ -35,11 +44,30 @@ class User(AbstractUser):
         DEPARTMENT = 'DEPARTMENT', 'Department'
         STUDENT = 'STUDENT', 'Student'
 
+    email = models.EmailField(
+        max_length=254,
+        unique=True,
+        null=True,
+        blank=True
+    )
+
+    phone = models.CharField(
+        max_length=16,
+        unique=True,
+        null=True,
+        blank=True
+    )
+
+    is_phone_verified = models.BooleanField(
+        default=False
+    )
+
     role = models.CharField(
         max_length=20,
         choices=RoleChoices.choices,
         default=RoleChoices.STUDENT
     )
+
     department = models.ForeignKey(
         Department,
         on_delete=models.SET_NULL,
@@ -47,6 +75,49 @@ class User(AbstractUser):
         blank=True,
         related_name='users'
     )
+
+    objects = UserManager()
+
+    USERNAME_FIELD = 'username'
+    REQUIRED_FIELDS = []
+
+    def clean(self):
+        super().clean()
+        self.email = normalize_email_address(self.email)
+        self.phone = normalize_phone_number(self.phone)
+
+        if not self.phone:
+            self.is_phone_verified = False
+
+    def save(self, *args, **kwargs):
+        self.email = normalize_email_address(self.email)
+        self.phone = normalize_phone_number(self.phone)
+
+        if not self.phone:
+            self.is_phone_verified = False
+
+        elif self.pk:
+            previous_phone = (
+                type(self).objects
+                .filter(pk=self.pk)
+                .values_list('phone', flat=True)
+                .first()
+            )
+
+            if previous_phone != self.phone:
+                self.is_phone_verified = False
+
+        update_fields = kwargs.get('update_fields')
+
+        if update_fields is not None:
+            update_fields = set(update_fields)
+
+            if 'phone' in update_fields:
+                update_fields.add('is_phone_verified')
+
+            kwargs['update_fields'] = update_fields
+
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.username} ({self.role})"
@@ -59,7 +130,7 @@ class SubmissionStatus(models.TextChoices):
 
 
 class AcademicSession(models.Model):
-    name = models.CharField(max_length=20, unique=True)  # e.g. "2025/2026"
+    name = models.CharField(max_length=20, unique=True)
     is_active = models.BooleanField(default=False)
 
     def __str__(self):
@@ -67,7 +138,10 @@ class AcademicSession(models.Model):
 
     def save(self, *args, **kwargs):
         if self.is_active:
-            AcademicSession.objects.exclude(pk=self.pk).update(is_active=False)
+            AcademicSession.objects.exclude(
+                pk=self.pk
+            ).update(is_active=False)
+
         super().save(*args, **kwargs)
 
 
@@ -76,8 +150,17 @@ class Semester(models.Model):
         FIRST = 'FIRST', 'First Semester'
         SECOND = 'SECOND', 'Second Semester'
 
-    session = models.ForeignKey(AcademicSession, on_delete=models.CASCADE, related_name='semesters')
-    name = models.CharField(max_length=10, choices=SemesterChoices.choices)
+    session = models.ForeignKey(
+        AcademicSession,
+        on_delete=models.CASCADE,
+        related_name='semesters'
+    )
+
+    name = models.CharField(
+        max_length=10,
+        choices=SemesterChoices.choices
+    )
+
     is_active = models.BooleanField(default=False)
 
     class Meta:
@@ -88,13 +171,16 @@ class Semester(models.Model):
 
     def save(self, *args, **kwargs):
         if self.is_active:
-            Semester.objects.exclude(pk=self.pk).update(is_active=False)
+            Semester.objects.exclude(
+                pk=self.pk
+            ).update(is_active=False)
+
         super().save(*args, **kwargs)
 
 
 class TimeSlot(models.Model):
-    hour = models.IntegerField()  # 8, 9, 10 ... 17
-    label = models.CharField(max_length=20)  # "08:00 - 09:00"
+    hour = models.IntegerField()
+    label = models.CharField(max_length=20)
     is_break = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
 
@@ -106,8 +192,17 @@ class TimeSlot(models.Model):
 
 
 class LevelCohort(models.Model):
-    department = models.ForeignKey(Department, on_delete=models.CASCADE)
-    level = models.CharField(max_length=4, choices=LEVEL_CHOICES, default="100L")
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.CASCADE
+    )
+
+    level = models.CharField(
+        max_length=4,
+        choices=LEVEL_CHOICES,
+        default="100L"
+    )
+
     student_count = models.IntegerField(default=0)
 
     class Meta:
@@ -118,23 +213,30 @@ class LevelCohort(models.Model):
 
 
 class StudentGroup(models.Model):
-    """A named scheduling group for a given level, defined by the
-    Timetable Officer by assigning departments to it. 'General' groups
-    are broad, reusable defaults (e.g. Group A-J). 'Course-Specific'
-    groups are meaningful only in the context of the course(s) they
-    were defined for (e.g. CHM 210's own Group A differs from CHM 212's
-    Group A, even at the same level). 'Practical' groups are used for
-    lab/practical sessions."""
+    """A named scheduling group defined by the Timetable Officer."""
 
     class SchemeChoices(models.TextChoices):
         GENERAL = 'GENERAL', 'General Group'
         COURSE_SPECIFIC = 'COURSE_SPECIFIC', 'Course-Specific Group'
         PRACTICAL = 'PRACTICAL', 'Practical Group'
 
-    level = models.CharField(max_length=4, choices=LEVEL_CHOICES)
-    scheme = models.CharField(max_length=20, choices=SchemeChoices.choices)
-    name = models.CharField(max_length=20)  # e.g. "A", "B", "1", "2"
-    departments = models.ManyToManyField(Department, related_name='student_groups', blank=True)
+    level = models.CharField(
+        max_length=4,
+        choices=LEVEL_CHOICES
+    )
+
+    scheme = models.CharField(
+        max_length=20,
+        choices=SchemeChoices.choices
+    )
+
+    name = models.CharField(max_length=20)
+
+    departments = models.ManyToManyField(
+        Department,
+        related_name='student_groups',
+        blank=True
+    )
 
     def __str__(self):
         return f"{self.level} {self.get_scheme_display()} — {self.name}"
@@ -144,6 +246,7 @@ class Course(models.Model):
     title = models.CharField(max_length=100)
     code = models.CharField(max_length=15, unique=True)
     unit = models.IntegerField()
+
     department = models.ForeignKey(
         Department,
         on_delete=models.CASCADE,
@@ -151,15 +254,31 @@ class Course(models.Model):
         null=True,
         blank=True
     )
-    cohorts = models.ManyToManyField(LevelCohort, related_name='courses', blank=True)
-    student_groups = models.ManyToManyField(StudentGroup, related_name='courses', blank=True)
+
+    cohorts = models.ManyToManyField(
+        LevelCohort,
+        related_name='courses',
+        blank=True
+    )
+
+    student_groups = models.ManyToManyField(
+        StudentGroup,
+        related_name='courses',
+        blank=True
+    )
+
     has_practical = models.BooleanField(default=False)
+
     status = models.CharField(
         max_length=10,
         choices=SubmissionStatus.choices,
         default=SubmissionStatus.PENDING
     )
-    officer_note = models.TextField(null=True, blank=True)
+
+    officer_note = models.TextField(
+        null=True,
+        blank=True
+    )
 
     def __str__(self):
         return f"{self.code} - {self.title} ({self.unit} C.U)"
@@ -168,24 +287,31 @@ class Course(models.Model):
 class Venue(models.Model):
     name = models.CharField(max_length=50, unique=True)
     capacity = models.IntegerField()
+
     faculty = models.ForeignKey(
         Faculty,
         on_delete=models.SET_NULL,
         null=True,
         blank=True
     )
+
     department = models.ForeignKey(
         Department,
         on_delete=models.SET_NULL,
         null=True,
         blank=True
     )
+
     status = models.CharField(
         max_length=10,
         choices=SubmissionStatus.choices,
         default=SubmissionStatus.PENDING
     )
-    officer_note = models.TextField(null=True, blank=True)
+
+    officer_note = models.TextField(
+        null=True,
+        blank=True
+    )
 
     def __str__(self):
         return f"{self.name} (Cap: {self.capacity})"
@@ -197,7 +323,12 @@ class ConstraintSetting(models.Model):
         SOFT = 'SOFT', 'Soft Constraint'
 
     name = models.CharField(max_length=100, unique=True)
-    constraint_type = models.CharField(max_length=4, choices=TypeChoices.choices)
+
+    constraint_type = models.CharField(
+        max_length=4,
+        choices=TypeChoices.choices
+    )
+
     weight = models.IntegerField(default=1000)
     enabled = models.BooleanField(default=True)
     description = models.TextField(blank=True)
@@ -207,8 +338,18 @@ class ConstraintSetting(models.Model):
 
 
 class SessionSlot(models.Model):
-    course = models.ForeignKey(Course, on_delete=models.CASCADE)
-    venue = models.ForeignKey(Venue, on_delete=models.RESTRICT, null=True, blank=True)
+    course = models.ForeignKey(
+        Course,
+        on_delete=models.CASCADE
+    )
+
+    venue = models.ForeignKey(
+        Venue,
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True
+    )
+
     cohort = models.ForeignKey(
         LevelCohort,
         on_delete=models.RESTRICT,
@@ -216,6 +357,7 @@ class SessionSlot(models.Model):
         blank=True,
         related_name='session_slots'
     )
+
     student_group = models.ForeignKey(
         StudentGroup,
         on_delete=models.SET_NULL,
@@ -223,20 +365,31 @@ class SessionSlot(models.Model):
         blank=True,
         related_name='session_slots'
     )
+
     semester = models.ForeignKey(
         Semester,
         on_delete=models.SET_NULL,
         null=True,
         blank=True
     )
+
     day = models.CharField(
         max_length=3,
         choices=[
-            ("MON", "Monday"), ("TUE", "Tuesday"), ("WED", "Wednesday"),
-            ("THU", "Thursday"), ("FRI", "Friday"), ("SAT", "Saturday"),
+            ("MON", "Monday"),
+            ("TUE", "Tuesday"),
+            ("WED", "Wednesday"),
+            ("THU", "Thursday"),
+            ("FRI", "Friday"),
+            ("SAT", "Saturday"),
         ]
     )
-    start_time = models.TimeField(null=True, blank=True)
+
+    start_time = models.TimeField(
+        null=True,
+        blank=True
+    )
+
     duration = models.IntegerField(default=1)
     is_published = models.BooleanField(default=False)
 

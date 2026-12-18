@@ -9,10 +9,10 @@ from django.db import transaction
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
-from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
+from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework import generics
 from rest_framework import serializers
-from django.contrib.auth import authenticate
 from .models import (
     Course, SessionSlot, Venue, LevelCohort, StudentGroup,
     User, Faculty, Department,
@@ -23,22 +23,16 @@ from .serializers import (
     VenueSerializer, LevelCohortSerializer,
     DepartmentWithCohortsSerializer, StudentGroupSerializer
 )
-from .auth_serializers import LoginSerializer
 from .engine import TimetableEngine
 
 
 # ─── Auth Helper ─────────────────────────────────────────────────────────────
 
 def get_authenticated_user(request):
-    auth_header = request.headers.get('Authorization', '')
-    if not auth_header.startswith('Bearer '):
-        return None
     try:
-        token_str = auth_header.split(' ')[1]
-        access_token = AccessToken(token_str)
-        user_id = access_token['user_id']
-        return User.objects.get(id=user_id)
-    except Exception:
+        result = JWTAuthentication().authenticate(request)
+        return result[0] if result else None
+    except AuthenticationFailed:
         return None
 
 
@@ -52,128 +46,6 @@ def require_roles(request, roles):
 
 
 # ─── Auth ────────────────────────────────────────────────────────────────────
-
-@api_view(['GET'])
-@permission_classes([AllowAny])
-def index(request):
-    user = get_authenticated_user(request)
-    if not user:
-        return JsonResponse({"error": "Unauthorized Access"}, status=401)
-    return Response({
-        "username": user.username,
-        "role": user.role,
-        "department": user.department_id,
-        "first_name": user.first_name,
-        "last_name": user.last_name,
-        "email": user.email,
-    })
-
-
-@api_view(['POST'])
-@permission_classes([AllowAny])
-def login_view(request):
-    serializer = LoginSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    username = serializer.validated_data['username']
-    password = serializer.validated_data['password']
-    user = authenticate(username=username, password=password)
-    if not user:
-        return Response({"error": "Invalid credentials"}, status=401)
-    refresh = RefreshToken.for_user(user)
-    return Response({
-        "access": str(refresh.access_token),
-        "refresh": str(refresh),
-        "username": user.username,
-        "role": user.role,
-        "department": user.department_id,
-        "first_name": user.first_name,
-        "last_name": user.last_name,
-    })
-
-
-# ─── User Management ─────────────────────────────────────────────────────────
-
-class UserSerializer(serializers.ModelSerializer):
-    department_name = serializers.CharField(source='department.name', read_only=True)
-
-    class Meta:
-        model = User
-        fields = ['id', 'username', 'email', 'first_name', 'last_name', 'role', 'is_active', 'department', 'department_name']
-
-
-class UserCreateSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True)
-
-    class Meta:
-        model = User
-        fields = ['id', 'username', 'email', 'first_name', 'last_name', 'role', 'password', 'department']
-
-    def create(self, validated_data):
-        password = validated_data.pop('password')
-        user = User(**validated_data)
-        user.set_password(password)
-        user.save()
-        return user
-
-
-class StudentRegistrationSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=8)
-
-    class Meta:
-        model = User
-        fields = ['username', 'password', 'department']
-
-    def create(self, validated_data):
-        password = validated_data.pop('password')
-        user = User(**validated_data, role=User.RoleChoices.STUDENT)
-        user.set_password(password)
-        user.save()
-        return user
-
-
-@api_view(['POST'])
-@permission_classes([AllowAny])
-def register_view(request):
-    serializer = StudentRegistrationSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    user = serializer.save()
-    return Response({
-        'id': user.id,
-        'username': user.username,
-        'role': user.role,
-        'department': user.department_id,
-    }, status=201)
-
-
-class UserListCreateView(generics.ListCreateAPIView):
-    queryset = User.objects.select_related('department').all().order_by('role', 'username')
-    permission_classes = [AllowAny]
-
-    def get_serializer_class(self):
-        if self.request.method == 'POST':
-            return UserCreateSerializer
-        return UserSerializer
-
-    def dispatch(self, request, *args, **kwargs):
-        user = get_authenticated_user(request)
-        if not user or user.role != 'SUPER_ADMIN':
-            return JsonResponse({"error": "Forbidden"}, status=403)
-        return super().dispatch(request, *args, **kwargs)
-
-
-class UserDetailView(generics.RetrieveUpdateDestroyAPIView):
-    queryset = User.objects.select_related('department').all()
-    serializer_class = UserSerializer
-    permission_classes = [AllowAny]
-
-    def dispatch(self, request, *args, **kwargs):
-        user = get_authenticated_user(request)
-        if not user or user.role != 'SUPER_ADMIN':
-            return JsonResponse({"error": "Forbidden"}, status=403)
-        return super().dispatch(request, *args, **kwargs)
-
-
-# ─── Faculty ─────────────────────────────────────────────────────────────────
 
 class FacultySerializer(serializers.ModelSerializer):
     class Meta:

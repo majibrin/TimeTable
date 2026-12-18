@@ -95,7 +95,7 @@ class AuthenticationTests(BaseAPITestCase):
 
     def test_unauthenticated_request_to_protected_endpoint_is_rejected(self):
         response = self.client.get("/users/")
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 401)
 
     def test_authenticated_index_returns_user_profile(self):
         client = self.auth_client(self.officer)
