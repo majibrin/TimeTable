@@ -8,9 +8,9 @@ from django.db.models import Q
 from django.db import transaction
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated, IsAuthenticated
 from rest_framework_simplejwt.authentication import JWTAuthentication
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError, PermissionDenied, ValidationError
 from rest_framework import generics
 from rest_framework import serializers
 from .models import (
@@ -24,6 +24,8 @@ from .serializers import (
     DepartmentWithCohortsSerializer, StudentGroupSerializer
 )
 from .engine import TimetableEngine
+from .permissions import IsTimetableOfficer
+from .permissions import IsTimetableOfficer
 
 
 # ─── Auth Helper ─────────────────────────────────────────────────────────────
@@ -217,7 +219,18 @@ class VenueListCreateView(generics.ListCreateAPIView):
     def perform_create(self, serializer):
         user = get_authenticated_user(self.request)
         if user.role == 'DEPARTMENT':
-            serializer.save(department=user.department, status='PENDING')
+            if not user.department_id:
+                raise PermissionDenied("No department assigned.")
+
+            if serializer.validated_data.get('student_groups'):
+                raise PermissionDenied(
+                    "Only timetable officers can assign student groups."
+                )
+
+            serializer.save(
+                department=user.department,
+                status='PENDING'
+            )
         else:
             serializer.save(status='APPROVED')
 
@@ -241,6 +254,38 @@ class VenueDetailView(generics.RetrieveUpdateDestroyAPIView):
                 return JsonResponse({"error": "Forbidden"}, status=403)
             return super().dispatch(request, *args, **kwargs)
         return JsonResponse({"error": "Forbidden"}, status=403)
+
+
+    def perform_update(self, serializer):
+        user = self.request.user
+
+        if user.role == 'DEPARTMENT':
+            if not user.department_id:
+                raise PermissionDenied("No department assigned.")
+
+            serializer.save(
+                department=user.department,
+                status='PENDING',
+                officer_note=''
+            )
+        else:
+            serializer.save()
+
+
+    def perform_update(self, serializer):
+        user = self.request.user
+
+        if user.role == 'DEPARTMENT':
+            if not user.department_id:
+                raise PermissionDenied("No department assigned.")
+
+            serializer.save(
+                department=user.department,
+                status='PENDING',
+                officer_note=''
+            )
+        else:
+            serializer.save()
 
 
 # ─── Course ──────────────────────────────────────────────────────────────────
@@ -276,7 +321,18 @@ class CourseListCreateView(generics.ListCreateAPIView):
     def perform_create(self, serializer):
         user = get_authenticated_user(self.request)
         if user.role == 'DEPARTMENT':
-            serializer.save(department=user.department, status='PENDING')
+            if not user.department_id:
+                raise PermissionDenied("No department assigned.")
+
+            if serializer.validated_data.get('student_groups'):
+                raise PermissionDenied(
+                    "Only timetable officers can assign student groups."
+                )
+
+            serializer.save(
+                department=user.department,
+                status='PENDING'
+            )
         else:
             serializer.save(status='APPROVED')
 
@@ -300,6 +356,48 @@ class CourseDetailView(generics.RetrieveUpdateDestroyAPIView):
                 return JsonResponse({"error": "Forbidden"}, status=403)
             return super().dispatch(request, *args, **kwargs)
         return JsonResponse({"error": "Forbidden"}, status=403)
+
+
+    def perform_update(self, serializer):
+        user = self.request.user
+
+        if user.role == 'DEPARTMENT':
+            if not user.department_id:
+                raise PermissionDenied("No department assigned.")
+
+            if 'student_groups' in serializer.validated_data:
+                raise PermissionDenied(
+                    "Only timetable officers can assign student groups."
+                )
+
+            serializer.save(
+                department=user.department,
+                status='PENDING',
+                officer_note=''
+            )
+        else:
+            serializer.save()
+
+
+    def perform_update(self, serializer):
+        user = self.request.user
+
+        if user.role == 'DEPARTMENT':
+            if not user.department_id:
+                raise PermissionDenied("No department assigned.")
+
+            if 'student_groups' in serializer.validated_data:
+                raise PermissionDenied(
+                    "Only timetable officers can assign student groups."
+                )
+
+            serializer.save(
+                department=user.department,
+                status='PENDING',
+                officer_note=''
+            )
+        else:
+            serializer.save()
 
 
 # ─── Course / Venue Review (Officer approval workflow) ───────────────────────
@@ -358,52 +456,81 @@ def review_venue(request, pk):
 
 class SessionSlotListCreateView(generics.ListCreateAPIView):
     serializer_class = SessionSlotSerializer
-    permission_classes = [AllowAny]
+
+    def get_permissions(self):
+        if self.request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return [IsAuthenticated()]
+        return [IsTimetableOfficer()]
 
     def get_queryset(self):
-        # Muna farawa da ciro duka session slots tare da hada dangantakarsu (select_related)
-        qs = SessionSlot.objects.select_related(
-            'course__department', 'venue', 'cohort', 'student_group'
-        ).all()
-        
-        # Karban matattace (filters) na yau da kullum daga URL parameters
-        day = self.request.query_params.get('day')
-        published = self.request.query_params.get('published')
-        
-        # Karban bayanan dalibi na musamman don wannan sabon logic din
-        student_dept = self.request.query_params.get('student_department')  # ID na sashen dalibi
-        level = self.request.query_params.get('level')                      # Misali: '100L'
-        
-        # A student sees any selected-level slot connected to their department
-        # through the course, student group, or fallback cohort.
-        if student_dept and level:
-            level_match = Q(student_group__level=level) | Q(cohort__level=level)
-            department_match = (
-                Q(course__department_id=student_dept) |
-                Q(student_group__departments__id=student_dept) |
-                Q(cohort__department_id=student_dept)
-            )
-            qs = qs.filter(level_match & department_match)
-        else:
-            # Idan ba a bada takamaiman bayanan dalibi ba, tsarin zai yi amfani da tsofaffin matattacen
-            department = self.request.query_params.get('department')
-            cohort = self.request.query_params.get('cohort')
-            current_level = self.request.query_params.get('level')
-            
-            if current_level:
-                qs = qs.filter(cohort__level=current_level)
-            if department:
-                qs = qs.filter(cohort__department_id=department)
-            if cohort:
-                qs = qs.filter(cohort_id=cohort)
+        user = self.request.user
+        params = self.request.query_params
 
-        # Matattacen gama-gari (Global filters)
+        qs = SessionSlot.objects.select_related(
+            'course__department',
+            'venue',
+            'cohort__department',
+            'student_group',
+            'semester'
+        )
+
+        department = (
+            params.get('student_department')
+            or params.get('department')
+        )
+
+        if user.role in ('STUDENT', 'DEPARTMENT'):
+            if not user.department_id:
+                return qs.none()
+
+            department = user.department_id
+
+        if user.role == 'STUDENT':
+            qs = qs.filter(is_published=True)
+
+        if department:
+            try:
+                department = int(department)
+            except (ValueError, TypeError):
+                raise ValidationError({
+                    'department': 'Invalid department ID.'
+                })
+
+            qs = qs.filter(
+                Q(course__department_id=department)
+                | Q(course__cohorts__department_id=department)
+                | Q(student_group__departments__id=department)
+                | Q(cohort__department_id=department)
+            )
+
+        level = params.get('level')
+        if level:
+            qs = qs.filter(
+                Q(student_group__level=level)
+                | Q(cohort__level=level)
+            )
+
+        cohort = params.get('cohort')
+        if cohort:
+            qs = qs.filter(cohort_id=cohort)
+
+        day = params.get('day')
         if day:
             qs = qs.filter(day__iexact=day)
-        if published == 'true':
+
+        semester = params.get('semester')
+        if semester:
+            qs = qs.filter(semester_id=semester)
+
+        if params.get('published') == 'true':
             qs = qs.filter(is_published=True)
-            
-        return qs.distinct()  # .distinct() yana hana maimaituwar layuka idan aka yi amfani da ManyToMany
+
+        return qs.distinct().order_by(
+            'day', 'start_time', 'id'
+        )
+
+    def perform_create(self, serializer):
+        serializer.save(is_published=False)
 
 
 # ─── Academic Session & Semester ─────────────────────────────────────────────

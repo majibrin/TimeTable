@@ -76,12 +76,15 @@ class TimetableEngine:
         return best_state, best_energy
 
     def _allowed_time_slots(self, duration):
-        base_slots = [0, 1, 2, 3, 4, 6, 7, 8, 9]
-        if duration == 2:
-            return [0, 1, 2, 3, 4, 6, 7, 8]
-        if duration == 1:
-            return base_slots
-        return base_slots
+        if not isinstance(duration, int) or not 1 <= duration <= 5:
+            raise ValueError("Invalid session duration.")
+
+        return [
+            start
+            for start in range(10)
+            if start + duration <= 10
+            and 5 not in range(start, start + duration)
+        ]
 
     def _generate_initial_state(self, sessions_data, venue_ids):
         state = []
