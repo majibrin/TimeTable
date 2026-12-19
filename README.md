@@ -1,282 +1,295 @@
-# GSU Automated Academic Timetable System
+<div align="center">
+<img src="frontend/public/branding/logo.svg" width="100" alt="Jadwal logo">
 
-**Development of an Automated Academic Timetable System Using Simulated Annealing Algorithm**
-*A Case Study of Gombe State University, Faculty of Science*
+# Jadwal
 
----
+**Optimizing Order**
 
-## Project Overview
+### Constraint-Driven Academic Timetable Optimization System
 
-This system automates the generation of academic lecture timetables for the Faculty of Science, Gombe State University. It uses the Simulated Annealing (SA) metaheuristic algorithm to produce conflict-free timetables that satisfy institutional scheduling constraints.
+An intelligent academic scheduling platform powered by Simulated Annealing.
 
----
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![Django](https://img.shields.io/badge/Django-092E20?logo=django)
+![React](https://img.shields.io/badge/React-20232A?logo=react)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white)
+</div>
+
+## Overview
+
+Jadwal is a constraint-driven academic timetable optimization platform developed to address the complexity of university lecture scheduling. Originally developed as a final-year Computer Science project at Gombe State University, it combines academic resource management, role-based access control and mathematical optimization while retaining institutional oversight and approval.
+
+## Core Features
+
+- Automated timetable generation using Simulated Annealing.
+- Incremental energy evaluation and live generation progress through API polling.
+- Hard and soft scheduling constraint evaluation.
+- Faculty, department, academic cohort and student group management.
+- General, course-specific and practical student groups.
+- Course and venue submission and approval workflows.
+- Academic session and semester-aware scheduling.
+- Draft generation and controlled timetable publication.
+- Department and level-specific timetable views.
+- Student access to published timetables.
+- Branded PDF exports with dynamic academic metadata and descriptive filenames.
+- CSV-based academic resource imports.
+- JWT authentication with refresh token rotation.
+- Responsive institutional user interface.
+
+## User Roles
+
+| Role | Responsibilities |
+| --- | --- |
+| Super Administrator | User management and system administration |
+| Timetable Officer | Resource approval, optimization and publication |
+| Department | Course and venue submissions, departmental timetables |
+| Student | Published timetable access and PDF downloads |
+
+## Optimization Engine
+
+Jadwal uses Simulated Annealing, a probabilistic optimization algorithm that explores complex solution spaces. The engine generates an initial timetable and iteratively modifies lecture assignments to minimize constraint violations. Incremental energy evaluation updates affected constraint contributions instead of recalculating the entire timetable for every candidate modification.
+
+### Hard Constraints
+
+- Venue occupancy conflicts.
+- Student cohort or group scheduling conflicts.
+- Venue eligibility.
+- Faculty break periods.
+- Permitted lecture hours.
+
+### Soft Constraints
+
+- Venue capacity.
+- Same-day split lectures.
+- Saturday lectures.
+
+The engine prioritizes solutions with fewer hard constraint violations and lower overall energy.
+
+### Generation Progress
+
+The generation interface reports actual iteration count, optimization progress, temperature, best energy score, hard and soft constraint violations, elapsed time and generated session count.
+
+## Local Performance
+
+| Metric | Observed result |
+| --- | ---: |
+| Approved courses scheduled | 172 |
+| Generated timetable records | 378 |
+| Optimization iterations | 61,259 |
+| Reported hard conflicts | 0 |
+| Reported soft conflicts | 0 |
+| Final energy | 0 |
+| Optimization time | 7.03 seconds |
+
+These results represent one observed local development run, not a guaranteed benchmark. Execution time and solution quality depend on dataset size, constraint configuration, hardware and randomized optimization decisions.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    U[System Users] --> F[React Frontend]
+    F -->|REST API / JWT| B[Django Backend]
+    B --> A[Authentication and Authorization]
+    B --> M[Academic Resource Management]
+    B --> G[Generation Job Management]
+    G --> E[Simulated Annealing Engine]
+    E --> C[Incremental Constraint Evaluation]
+    B --> D[(Database)]
+    G --> D
+    F -->|Progress Polling| G
+    F --> P[PDF Export]
+```
 
 ## Technology Stack
 
 | Layer | Technology |
-|-------|-----------|
-| Backend | Django 6.1.3, Django REST Framework |
-| Frontend | React + Vite |
-| Database | SQLite (development), PostgreSQL (production) |
-| Auth | JWT via djangorestframework-simplejwt |
-| Algorithm | Simulated Annealing |
-| Dev Environment | Windows / VS Code, Android / Termux|
-| Version Control | Git, GitHub |
+| --- | --- |
+| Frontend | React, Vite, Tailwind CSS |
+| Backend | Python, Django |
+| API | Django REST Framework |
+| Authentication | Simple JWT |
+| Local Database | SQLite |
+| Production Database | PostgreSQL |
+| Optimization | Simulated Annealing |
+| HTTP Client | Axios |
+| PDF Generation | jsPDF, jsPDF-AutoTable |
+| Application Server | Gunicorn |
+| Static Files | WhiteNoise |
 
----
+## Timetable Lifecycle
 
-## User Roles
+```mermaid
+flowchart LR
+    A[Resource Submission] --> B[Officer Review]
+    B --> C[Approved Resources]
+    C --> D[Optimization]
+    D --> E[Draft Timetable]
+    E --> F[Officer Review]
+    F --> G[Publication]
+    G --> H[Department and Student Access]
+```
 
-| Role | Access |
-|------|--------|
-| Super Admin | User management, system oversight |
-| Timetable Officer | Data management, timetable generation & publishing |
-| Department | Submit and approve departmental courses/venues |
-| Student | View timetable for assigned department and level |
+Existing published timetables remain available while new drafts are generated.
 
-This application does not include a lecturer login or lecturer dashboard.
+## PDF Export
 
----
+Landscape academic timetable documents include institutional headers, academic session and semester information, department and level information, Jadwal branding, draft identification and page numbering.
 
-## Hard Constraints
+Example filenames:
 
-1. No venue hosts two lectures simultaneously
-2. No student cohort attends two lectures simultaneously
-3. Venue capacity must not be less than cohort size
-4. No lecture during the 1:00 PM – 2:00 PM institutional break
-5. No lecture outside 8:00 AM – 6:00 PM operational window
-6. 2-hour sessions cannot start at 5:00 PM
-
-## Soft Constraints
-
-1. Components of 3-unit courses should fall on different days
-2. Avoid Saturday scheduling
-3. Minimize idle gaps between lectures
-
----
+```text
+Jadwal-COS-400L-2026-2027-S1.pdf
+Jadwal-COS-AllLevels-2026-2027-S1.pdf
+Jadwal-Master-AllLevels-2026-2027-S1.pdf
+Jadwal-Master-AllLevels-2026-2027-S1-Draft.pdf
+```
 
 ## Project Structure
 
-```
-
+```text
 TimeTable/
 ├── backend/
-│   ├── core/              # Django project settings & URLs
-│   ├── scheduler/         # Main app
-│   │   ├── models.py      # All database models
-│   │   ├── views.py       # API views & endpoints
-│   │   ├── serializers.py # DRF serializers
-│   │   ├── engine.py      # Simulated Annealing engine
-│   │   ├── urls.py        # URL routing
-│   │   └── migrations/    # Database migrations
+│   ├── core/
+│   ├── scheduler/
 │   ├── manage.py
 │   └── requirements.txt
-└── frontend/
-    └── src/
-        ├── pages/
-        │   ├── Login.jsx
-        │   ├── SuperAdminDashboard.jsx
-        │   ├── OfficerDashboard.jsx
-        │   ├── DepartmentDashboard.jsx
-        │   └── StudentDashboard.jsx
-        ├── components/
-        │   ├── TimetableGrid.jsx
-        │   └── ProtectedRoute.jsx
-        ├── context/
-        │   ├── AuthContext.jsx
-        │   └── AuthActions.js
-        └── api/
-            └── client.js
-
+├── frontend/
+│   ├── public/branding/
+│   ├── src/
+│   │   ├── api/
+│   │   ├── components/
+│   │   ├── context/
+│   │   ├── pages/
+│   │   └── utils/
+│   └── package.json
+└── README.md
 ```
 
----
+## Local Development
 
-## Setup (Development)
-
-### Backend
+Install Git, Python and Node.js versions compatible with the project dependencies, and npm.
 
 ```bash
-cd backend
-python -m venv fypenv
-source fypenv/bin/activate
+git clone -b refactor/jadwal-v2 https://github.com/majibrin/TimeTable.git
+cd TimeTable/backend
+python -m venv venv
+source venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env   # Windows PowerShell: Copy-Item .env.example .env
+cp .env.example .env
+```
+
+Configure `backend/.env`:
+
+```env
+DEBUG=True
+SECRET_KEY=replace-with-a-secure-generated-key
+ALLOWED_HOSTS=localhost,127.0.0.1
+DATABASE_URL=
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+CSRF_TRUSTED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+```
+
+An empty database URL uses SQLite in local development mode. On Termux, if the PostgreSQL binary driver cannot be installed, install the remaining requirements for SQLite-only development using `grep -v '^psycopg' requirements.txt | python -m pip install -r /dev/stdin` instead.
+
+```bash
 python manage.py migrate
+python manage.py createsuperuser
 python manage.py runserver
 ```
 
-On Windows PowerShell, activate the environment with:
+Configure academic sessions, an active semester and academic resources before generating a timetable.
 
-```powershell
-.\fypenv\Scripts\Activate.ps1
-```
-
-The backend automatically uses SQLite when `DATABASE_URL` is empty or missing. This is the preferred local setup. If `DATABASE_URL` is set, Django switches to PostgreSQL via `dj-database-url`.
-
-### Frontend
+In another terminal, from the repository root:
 
 ```bash
 cd frontend
 npm install
-copy .env.example .env.local   # Windows PowerShell: Copy-Item .env.example .env.local
+cp .env.example .env
+```
+
+Configure `frontend/.env`:
+
+```env
+VITE_API_URL=http://127.0.0.1:8000
+```
+
+```bash
 npm run dev
 ```
 
-Set `VITE_API_URL` to the backend URL when the API is not running on `http://localhost:8000/`.
+### Testing
 
-## Environment Variables
+From the backend directory:
 
-### Backend
-
-Copy `backend/.env.example` to `backend/.env` for local development. Never commit `.env` files or production secrets.
-
-| Variable | Development | Production |
-|----------|-------------|------------|
-| `SECRET_KEY` | Any local-only value | Long random secret, required |
-| `DEBUG` | `True` | `False` |
-| `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Railway hostname, comma-separated |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Vercel HTTPS origin, comma-separated |
-| `CSRF_TRUSTED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Vercel HTTPS origin, comma-separated |
-| `DATABASE_URL` | Empty for SQLite | Railway/PostgreSQL URL |
-
-When `DATABASE_URL` is present, Django parses it with `dj-database-url` and connects to PostgreSQL. The `psycopg` driver is included in `backend/requirements.txt`.
-
-### Frontend
-
-Use `frontend/.env.example` as the template for `frontend/.env.local`.
-
-```env
-VITE_API_URL=http://localhost:8000/
+```bash
+python manage.py test scheduler
 ```
 
-For production deploys, point it to the deployed Railway backend URL:
+From the frontend directory:
 
-```env
-VITE_API_URL=https://your-railway-service.up.railway.app/
+```bash
+npm run build
 ```
 
-## Deploying With Railway and Vercel
+## Deployment Architecture
 
-The recommended production layout is Railway for Django/PostgreSQL and Vercel for the React frontend. This avoids the Render free-tier sleep issue and keeps the API and UI independent.
+| Service | Responsibility |
+| --- | --- |
+| Vercel | React frontend hosting |
+| Render | Django backend hosting |
+| Neon | Managed PostgreSQL database |
 
-### Railway backend
-
-1. Create a Railway project and add a PostgreSQL database.
-2. Deploy the repository as a service with the root directory set to `backend`.
-3. Set the service start command to:
-
-    ```bash
-    gunicorn core.wsgi:application --bind 0.0.0.0:$PORT
-    ```
-
-4. Add these Railway variables:
-
-    ```text
-    SECRET_KEY=<long-random-production-secret>
-    DEBUG=False
-    DATABASE_URL=${{Postgres.DATABASE_URL}}
-    ALLOWED_HOSTS=<your-railway-domain>
-    CORS_ALLOWED_ORIGINS=https://<your-vercel-domain>
-    CSRF_TRUSTED_ORIGINS=https://<your-vercel-domain>
-    ```
-
-5. Run migrations and collect static files in the service deployment command or Railway shell:
-
-    ```bash
-    python manage.py migrate
-    python manage.py collectstatic --noinput
-    ```
-
-6. Copy the public Railway service URL. The frontend will use it as `VITE_API_URL`.
-
-### Vercel frontend
-
-1. Import the repository into Vercel and set the root directory to `frontend`.
-2. Use `npm run build` as the build command. Vercel will use `dist` as the output directory.
-3. Add this Vercel environment variable:
-
-    ```text
-    VITE_API_URL=https://<your-railway-domain>/
-    ```
-
-4. After the Vercel domain is known, add that exact HTTPS origin to Railway's `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS`, then redeploy the backend.
-
-### Production notes
-
-- Keep SQLite only for local development.
-- Use PostgreSQL in Railway for production data.
-- Set `DEBUG=False` before launch.
-- Add the production Vercel domain to your CORS and CSRF allowlists.
-- If the project is deployed under a custom domain, include both the root domain and any preview domain you use.
-
-### Production checklist
-
-- Use PostgreSQL; do not use the local SQLite file as a production database.
-- Set `DEBUG=False` and a new random `SECRET_KEY`.
-- Configure `ALLOWED_HOSTS` with the Railway domain only.
-- Configure CORS and CSRF with the exact Vercel HTTPS origin.
-- Run migrations before using the API.
-- Create a production superuser with `python manage.py createsuperuser`.
-- Keep `.env`, database credentials, and JWT secrets out of Git.
-
-### Default Users
-
-| Username | Password | Role |
-|----------|----------|------|
-| superadmin | ******** | Super Admin |
-| timetableofficer | ******** | Timetable Officer |
-| computerscience | ******** | Department |
-| mukhtar | ******** | Student |
-
----
-
-## API Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | /auth/login/ | Login |
-| GET | /users/ | List users (Super Admin) |
-| POST | /users/ | Create user (Super Admin) |
-| GET | /departments/ | List departments |
-| GET | /cohorts/ | List cohorts |
-| GET | /courses/ | List courses |
-| POST | /courses/ | Create course |
-| GET | /venues/ | List venues |
-| POST | /venues/ | Create venue |
-| GET | /slots/ | List session slots |
-| POST | /generate/ | Generate timetable |
-| POST | /publish/ | Publish timetable |
-| POST | /import/courses/ | Bulk import courses CSV |
-| POST | /import/venues/ | Bulk import venues CSV |
-| GET | /constraints/ | List constraint settings |
-| PATCH | /constraints/{id}/ | Update constraint weight |
-| GET | /sessions/ | List academic sessions |
-| GET | /timeslots/ | List time slots |
-
----
-
-## CSV Import Format
-
-### Courses
-```
-code,title,unit,department,cohorts
-COSC 401,Software Engineering,3,Computer Science,400L
-COS 101,Intro to Computing,3,Computer Science,100L;100L
+```mermaid
+flowchart LR
+    U[Browser] --> V[Vercel - React]
+    V -->|HTTPS REST API| R[Render - Django]
+    R -->|PostgreSQL over TLS| N[(Neon Database)]
 ```
 
-### Venues
-```
-name,capacity
-CSC-L1,120
-LR1,346
-LTA,500
-```
+Production deployment and verification are pending.
 
----
+## Current Limitations
 
-## Developer
+- Generation currently uses an in-process background thread. Durable production job execution and interrupted-job recovery require further work.
+- Student group conflict detection depends on the available group membership representation.
+- Lecturer assignment and availability management are outside the project scope.
+- Venue capacity is currently treated as a soft optimization constraint.
+- Dense master PDF timetables need improved pagination and repeated day labels.
+- Full regression testing of the latest optimization and publication changes remains pending.
 
-**Muhammad Abdullahi Jibrin** — Final Year B.Sc. Computer Science Student
-Gombe State University, 2025/2026 Academic Session
+## Roadmap
+
+- [x] Academic resource management
+- [x] Role-based authentication
+- [x] Simulated Annealing optimization
+- [x] Incremental energy evaluation
+- [x] Live generation progress
+- [x] Draft and publication workflow
+- [x] Jadwal visual identity
+- [x] Dynamic academic PDF export
+- [ ] Production-safe background generation
+- [ ] Render, Neon and Vercel deployment
+- [ ] Production integration testing
+- [ ] Progressive Web App support
+- [ ] Portfolio screenshots and demonstration
+
+## Security
+
+Environment variables and credentials must not be committed. Production installations should use HTTPS, restricted CORS origins, secure secret keys, strong administrator passwords and PostgreSQL. Public demonstrations should use synthetic academic data and must not expose privileged credentials.
+
+## Author
+
+**M. A. Jibrin** — Computer Science Graduate | Software Developer
+
 GitHub: [@majibrin](https://github.com/majibrin)
+
+---
+
+<div align="center">
+
+**Jadwal — Optimizing Order**
+
+Constraint-driven scheduling. Intelligent optimization.
+
+</div>

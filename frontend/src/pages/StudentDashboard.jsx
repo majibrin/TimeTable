@@ -3,9 +3,13 @@ import React, { useState, useEffect, useCallback } from 'react';
 import API from '../api/client';
 import TimetableGrid from '../components/TimetableGrid';
 import { exportTimetablePdf } from '../utils/exportPdf';
+import {
+  getActiveAcademicPeriod,
+  getTimetableMetadata,
+} from '../utils/timetableMetadata';
 import { useAuth } from '../context/AuthContext';
 
-const LEVELS = ['100L', '200L', '300L', '400L'];
+const LEVELS = ['100L', '200L', '300L', '400L', '500L'];
 
 function slotLevel(slot) {
   return (slot.student_group_detail || slot.cohort_detail || '').match(/\b\d{3}L\b/)?.[0] || '';
@@ -83,8 +87,13 @@ export default function StudentDashboard() {
     if (!user?.department) return;
     setLoading(true);
     try {
-      const res = await API.get(`slots/?published=true&student_department=${user.department}&level=${selectedLevel}`);
+      const period = await getActiveAcademicPeriod();
+      const res = await API.get(`slots/?published=true&student_department=${user.department}&level=${selectedLevel}&semester=${period.semesterId}`);
       const normalized = res.data.map(slot => ({
+        id: slot.id,
+        semester: slot.semester,
+        is_published: slot.is_published,
+        course_title: slot.course_title,
         course_code: (slot.course_detail || '').split(' - ')[0],
         room: slot.venue_name || 'TBD',
         student_group_detail: slot.student_group_detail,
@@ -104,14 +113,19 @@ export default function StudentDashboard() {
 
   useEffect(() => { fetchTimetable(); }, [fetchTimetable]);
 
-  const handleExport = () => {
-    exportTimetablePdf(schedules, {
-      level: selectedLevel,
-      semester: 'FIRST',
-      title: `${selectedLevel} FIRST SEMESTER LECTURES TIME TABLE`,
-      subtitle: `${selectedLevel} — Faculty of Science, GSU`,
-      filename: 'my-class-timetable'
-    });
+  const handleExport = async () => {
+    if (loading) return;
+
+    try {
+      const metadata = await getTimetableMetadata(schedules, {
+        departmentId: user.department,
+        level: selectedLevel,
+      });
+
+      exportTimetablePdf(schedules, metadata);
+    } catch (error) {
+      setError(error.message || 'PDF export failed');
+    }
   };
 
   const handleLogout = () => { void logoutUser(); };

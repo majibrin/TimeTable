@@ -3,6 +3,10 @@ import React, { useState, useEffect } from 'react';
 import API from '../api/client';
 import TimetableGrid from '../components/TimetableGrid';
 import { exportTimetablePdf } from '../utils/exportPdf';
+import {
+  getActiveAcademicPeriod,
+  getTimetableMetadata,
+} from '../utils/timetableMetadata';
 
 const TABS = ['TIMETABLE', 'MY COURSES', 'MY VENUES'];
 const STATUS_COLORS = {
@@ -10,7 +14,7 @@ const STATUS_COLORS = {
   APPROVED: 'bg-green-50 text-green-600',
   REJECTED: 'bg-red-50 text-red-600',
 };
-const LEVELS = ['100L', '200L', '300L', '400L'];
+const LEVELS = ['100L', '200L', '300L', '400L', '500L'];
 
 function slotLevel(slot) {
   return (slot.student_group_detail || slot.cohort_detail || '').match(/\b\d{3}L\b/)?.[0] || '';
@@ -48,8 +52,9 @@ export default function DepartmentDashboard() {
       const profileRes = await API.get('');
       const deptId = profileRes.data.department;
 
+      const period = await getActiveAcademicPeriod();
       const slotResponses = await Promise.all([
-        ...LEVELS.map(level => API.get(`slots/?student_department=${deptId}&level=${level}`)),
+        ...LEVELS.map(level => API.get(`slots/?published=true&student_department=${deptId}&level=${level}&semester=${period.semesterId}`)),
       ]);
       const [coursesRes, venuesRes, cohortsRes] = await Promise.all([
         API.get(`courses/?department=${deptId}`),
@@ -59,6 +64,10 @@ export default function DepartmentDashboard() {
 
       setDepartmentId(deptId);
       setSchedules(slotResponses.flatMap(response => response.data).map(slot => ({
+        id: slot.id,
+        semester: slot.semester,
+        is_published: slot.is_published,
+        course_title: slot.course_title,
         course_code: (slot.course_detail || '').split(' - ')[0] || `ID:${slot.course}`,
         room: slot.venue_name || 'TBD',
         student_group_detail: slot.student_group_detail,
@@ -79,15 +88,23 @@ export default function DepartmentDashboard() {
 
   useEffect(() => { fetchAll(); }, []);
 
-  const handleExport = () => {
-    const exportSlice = selectedLevel === 'ALL' ? schedules : schedules.filter(slot => slot.level === selectedLevel);
-    exportTimetablePdf(exportSlice, {
-      level: selectedLevel === 'ALL' ? 'ALL LEVELS' : selectedLevel,
-      semester: 'FIRST',
-      title: `${selectedLevel === 'ALL' ? 'ALL LEVELS' : selectedLevel} FIRST SEMESTER LECTURES TIME TABLE`,
-      subtitle: `${selectedLevel === 'ALL' ? 'All Levels' : selectedLevel} — Faculty of Science, GSU`,
-      filename: 'department-timetable'
-    });
+  const handleExport = async () => {
+    if (loading) return;
+
+    try {
+      const exportSlice = selectedLevel === 'ALL'
+        ? schedules
+        : schedules.filter(slot => slot.level === selectedLevel);
+
+      const metadata = await getTimetableMetadata(exportSlice, {
+        departmentId: departmentId,
+        level: selectedLevel,
+      });
+
+      exportTimetablePdf(exportSlice, metadata);
+    } catch (error) {
+      msg(false, error.message || 'PDF export failed');
+    }
   };
 
   const toggleCohort = (id) => {

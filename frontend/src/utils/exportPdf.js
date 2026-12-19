@@ -1,144 +1,331 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { buildTimetableFilename } from './timetableMetadata';
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-const TIMES = ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
 
-function formatSessionLabel(session) {
-  const courseCode = session.course_code || 'COURSE';
-  const room = session.room || 'TBD';
-  const title = session.course_title ? `\n${session.course_title}` : '';
-  const groupSuffix = session.student_group_detail ? `\n${String(session.student_group_detail).split(' — ').pop()}` : '';
-  return `${courseCode}${title}${groupSuffix}\n${room}`;
+const TIMES = Array.from(
+  { length: 10 },
+  (_, index) => `${String(index + 8).padStart(2, '0')}:00`
+);
+
+const NAVY = [15, 23, 42];
+const INDIGO = [79, 70, 229];
+
+function formatSessionLabel(session, continuation = false) {
+  const parts = [
+    session.course_code || 'COURSE',
+  ];
+
+  if (continuation) {
+    parts[0] += ' (cont.)';
+  }
+
+  if (session.course_title && !continuation) {
+    parts.push(session.course_title);
+  }
+
+  if (session.student_group_detail) {
+    parts.push(
+      String(session.student_group_detail)
+        .split(' — ')
+        .pop()
+    );
+  }
+
+  parts.push(session.room || 'TBD');
+
+  return parts.join('\n');
+}
+
+function drawBrand(doc, x, y) {
+  doc.setFillColor(...NAVY);
+  doc.roundedRect(x + 19, y, 7, 26, 2, 2, 'F');
+  doc.roundedRect(x + 5, y + 23, 21, 7, 2, 2, 'F');
+
+  for (let index = 0; index < 9; index++) {
+    doc.setFillColor(
+      ...([0, 1, 4, 8].includes(index) ? INDIGO : NAVY)
+    );
+
+    doc.roundedRect(
+      x + (index % 3) * 6,
+      y + 4 + Math.floor(index / 3) * 6,
+      5,
+      5,
+      1,
+      1,
+      'F'
+    );
+  }
+
+  doc.setTextColor(...NAVY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text('JADWAL', x + 34, y + 12);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.text('Optimizing Order', x + 34, y + 23);
 }
 
 export function exportTimetablePdf(schedules = [], meta = {}) {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+  if (!schedules.length) {
+    throw new Error('No timetable available to export.');
+  }
+
+  if (!meta.academicSession || !meta.semester) {
+    throw new Error('Academic metadata is required.');
+  }
+
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'pt',
+    format: 'a4',
+  });
+
   const pageWidth = doc.internal.pageSize.getWidth();
-  const dateText = meta.date || '2025/2026';
-  const levelText = meta.level || 'ALL LEVELS';
-  const sessionText = meta.academicSession || '2025/2026 ACADEMIC SESSION';
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 28;
+  const tableWidth = pageWidth - margin * 2;
   const dayColumnWidth = 52;
-  const hourColumnWidth = (pageWidth - 90 - dayColumnWidth) / TIMES.length;
+  const hourColumnWidth =
+    (tableWidth - dayColumnWidth) / TIMES.length;
 
-  doc.setFillColor(238, 242, 246);
-  doc.rect(26, 18, pageWidth - 52, 32, 'F');
-  doc.setFillColor(219, 234, 254);
-  doc.rect(26, 50, pageWidth - 52, 28, 'F');
-  doc.setFillColor(239, 246, 255);
-  doc.rect(26, 78, pageWidth - 52, 28, 'F');
+  const levelText = meta.level || 'ALL LEVELS';
 
-  doc.setTextColor(15, 23, 42);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('GOMBE STATE UNIVERSITY', pageWidth / 2, 35, { align: 'center' });
-  doc.setFontSize(13);
-  doc.text('FACULTY OF SCIENCE', pageWidth / 2, 65, { align: 'center' });
-  doc.setFontSize(10);
-  doc.text(sessionText, pageWidth / 2, 94, { align: 'center' });
-  doc.setFontSize(10);
-  doc.text(`${levelText} ${(meta.semester || 'FIRST').toUpperCase()} SEMESTER LECTURES TIME TABLE — ${dateText}`.toUpperCase(), pageWidth / 2, 110, { align: 'center' });
+  const title =
+    `${levelText} ${meta.semester} SEMESTER LECTURE TIMETABLE`
+      .toUpperCase();
 
-  const grid = {};
-  DAYS.forEach(day => { grid[day] = {}; });
-  schedules.forEach(session => {
-    const day = (session.day || '').toUpperCase().substring(0, 3);
-    const start = (session.start_time || '').slice(0, 5);
-    if (!grid[day] || !start) return;
-    if (!grid[day][start]) grid[day][start] = [];
-    grid[day][start].push(session);
+  doc.setProperties({
+    title: `${title} - ${meta.academicSession}`,
+    subject: 'Academic Timetable',
+    creator: 'Jadwal',
+    keywords: 'Jadwal, academic timetable, scheduling',
   });
 
-  const head = [['DAY', ...TIMES]];
-  const body = DAYS.map(day => {
-    const row = [day];
-    for (let index = 0; index < TIMES.length; index += 1) {
-      const time = TIMES[index];
-      if (time === '13:00') {
-        row.push({ content: 'BREAK', styles: { fillColor: [255, 237, 160], fontStyle: 'bold', textColor: [0, 0, 0] } });
-        continue;
-      }
-      const matches = grid[day]?.[time] || [];
-      if (!matches.length) {
-        row.push('');
-      } else {
-        const duration = Math.max(...matches.map(item => Number(item.duration) || 1), 1);
-        const content = matches
-          .map(item => formatSessionLabel(item))
-          .join('\n');
-        row.push({
-          content,
-          colSpan: Math.min(duration, TIMES.length - index),
-          styles: {
-            fillColor: [255, 255, 255],
-            textColor: [15, 23, 42],
-            fontStyle: 'bold',
-            halign: 'center',
-            valign: 'middle',
-            lineColor: [15, 23, 42],
-            lineWidth: 0.5,
-          },
-        });
-        index += Math.min(duration, TIMES.length - index) - 1;
-      }
+  function drawHeader() {
+    doc.setFillColor(238, 242, 246);
+    doc.rect(margin, 18, tableWidth, 98, 'F');
+
+    drawBrand(doc, margin + 8, 28);
+
+    doc.setTextColor(...NAVY);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+
+    doc.text(
+      (meta.institution || 'Gombe State University').toUpperCase(),
+      pageWidth / 2,
+      34,
+      { align: 'center' }
+    );
+
+    doc.setFontSize(11);
+    doc.text(
+      (meta.faculty || 'UNIVERSITY MASTER TIMETABLE').toUpperCase(),
+      pageWidth / 2,
+      51,
+      { align: 'center' }
+    );
+
+    if (meta.department) {
+      doc.setFontSize(10);
+      doc.text(
+        meta.department.toUpperCase(),
+        pageWidth / 2,
+        65,
+        { align: 'center' }
+      );
     }
-    return row;
-  });
+
+    doc.setFontSize(10);
+    doc.text(
+      `${meta.academicSession} ACADEMIC SESSION`,
+      pageWidth / 2,
+      82,
+      { align: 'center' }
+    );
+
+    doc.text(title, pageWidth / 2, 98, {
+      align: 'center',
+    });
+
+    if (meta.isDraft) {
+      doc.setTextColor(185, 28, 28);
+      doc.setFontSize(9);
+      doc.text('DRAFT - NOT PUBLISHED', pageWidth / 2, 110, {
+        align: 'center',
+      });
+    }
+  }
+
+  const unique = new Map();
+
+  for (const session of schedules) {
+    const key = JSON.stringify([
+      session.course_code,
+      session.room,
+      session.day,
+      session.start_time,
+      session.duration,
+      session.student_group_detail || '',
+    ]);
+
+    if (!unique.has(key)) {
+      unique.set(key, session);
+    }
+  }
+
+  const sessions = [...unique.values()];
+
+  const body = DAYS.map(day => [
+    day,
+    ...TIMES.map(time => {
+      const hour = Number(time.slice(0, 2));
+
+      const matches = sessions.filter(session => {
+        const start = Number(
+          String(session.start_time || '').slice(0, 2)
+        );
+
+        const duration = Number(session.duration) || 1;
+
+        return (
+          String(session.day).toUpperCase().slice(0, 3) === day &&
+          hour >= start &&
+          hour < start + duration
+        );
+      });
+
+      if (time === '13:00' && !matches.length) {
+        return {
+          content: 'BREAK',
+          styles: {
+            fillColor: [255, 237, 160],
+            fontStyle: 'bold',
+          },
+        };
+      }
+
+      const content = matches.map(session =>
+        formatSessionLabel(
+          session,
+          session.start_time.slice(0, 5) !== time
+        )
+      ).join('\n----------\n');
+
+      return {
+        content,
+        styles: {
+          fontStyle: matches.length ? 'bold' : 'normal',
+        },
+      };
+    }),
+  ]);
 
   autoTable(doc, {
-    head,
+    head: [['DAY', ...TIMES]],
     body,
-    startY: 124,
-    margin: { left: 28, right: 28, bottom: 70 },
-    tableWidth: pageWidth - 56,
+    startY: 126,
+    margin: {
+      top: 126,
+      left: margin,
+      right: margin,
+      bottom: 65,
+    },
+    tableWidth,
+    rowPageBreak: 'avoid',
     styles: {
       fontSize: 7,
       cellPadding: 3,
-      lineColor: [15, 23, 42],
+      lineColor: NAVY,
       lineWidth: 0.4,
       valign: 'middle',
       halign: 'center',
       overflow: 'linebreak',
+      textColor: NAVY,
     },
     headStyles: {
       fillColor: [250, 204, 21],
-      textColor: [15, 23, 42],
+      textColor: NAVY,
       fontStyle: 'bold',
-      lineColor: [15, 23, 42],
-      lineWidth: 0.5,
     },
     columnStyles: {
-      0: { cellWidth: dayColumnWidth, fillColor: [191, 219, 254], fontStyle: 'bold' },
-      ...Object.fromEntries(TIMES.map((_, index) => [index + 1, { cellWidth: hourColumnWidth }]))
+      0: {
+        cellWidth: dayColumnWidth,
+        fillColor: [191, 219, 254],
+        fontStyle: 'bold',
+      },
+      ...Object.fromEntries(
+        TIMES.map((_, index) => [
+          index + 1,
+          { cellWidth: hourColumnWidth },
+        ])
+      ),
     },
-    didParseCell: (data) => {
+    didParseCell: data => {
       if (data.section !== 'body') return;
 
       if (data.column.index === 0) {
         data.cell.styles.fillColor = [191, 219, 254];
-        data.cell.styles.fontStyle = 'bold';
-        return;
+      } else if (TIMES[data.column.index - 1] === '13:00') {
+        data.cell.styles.fillColor = [255, 237, 160];
+      } else {
+        data.cell.styles.fillColor =
+          data.row.index % 2 === 0
+            ? [248, 250, 252]
+            : [255, 255, 255];
       }
-
-      const rowShade = data.row.index % 2 === 0 ? [248, 250, 252] : [255, 255, 255];
-      data.cell.styles.fillColor = rowShade;
-      data.cell.styles.textColor = [15, 23, 42];
-      data.cell.styles.lineColor = [15, 23, 42];
-      data.cell.styles.lineWidth = 0.4;
     },
+    willDrawPage: drawHeader,
     didDrawPage: () => {
-      const footerY = doc.internal.pageSize.getHeight() - 42;
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(15, 23, 42);
-      doc.setFontSize(8.5);
-      doc.text('COMPLAINTS: ALL GENUINE COMPLAINTS SHOULD BE FORWARDED TO THE TIME TABLE OFFICERS VIA +2348022361062/+2348064431262', pageWidth / 2, footerY, { align: 'center' });
+      const footerY = pageHeight - 42;
+
+      doc.setTextColor(...NAVY);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
-      doc.text('CC: VC, DVCs, Registrar, Deans, Directors, Heads of Department, Faculty of Science (FOS)', pageWidth / 2, footerY + 14, { align: 'center' });
-      doc.setFont('helvetica', 'bold');
-      doc.text('OFFICER SIGNATURE: ______________________________', pageWidth / 2, footerY + 30, { align: 'center' });
+
+      doc.text(
+        'Complaints should be forwarded to the appropriate timetable officer.',
+        pageWidth / 2,
+        footerY,
+        { align: 'center' }
+      );
+
+      doc.text(
+        meta.isDraft
+          ? 'Draft timetable - subject to review and approval.'
+          : 'OFFICER SIGNATURE: ______________________________',
+        pageWidth / 2,
+        footerY + 15,
+        { align: 'center' }
+      );
+
+      doc.setFontSize(7);
+      doc.text(
+        'Generated by Jadwal | Optimizing Order',
+        margin,
+        pageHeight - 10
+      );
     },
   });
 
-  doc.save(`${meta.filename || 'timetable'}.pdf`);
+  const pageCount = doc.getNumberOfPages();
+
+  for (let page = 1; page <= pageCount; page++) {
+    doc.setPage(page);
+    doc.setFontSize(7);
+    doc.setTextColor(...NAVY);
+
+    doc.text(
+      `Page ${page} of ${pageCount}`,
+      pageWidth - margin,
+      pageHeight - 10,
+      { align: 'right' }
+    );
+  }
+
+  doc.save(buildTimetableFilename(meta));
 }
