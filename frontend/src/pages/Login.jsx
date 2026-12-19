@@ -7,6 +7,7 @@ import {
 
 import { useAuth } from '../context/AuthContext';
 import { loginUser } from '../context/AuthActions';
+import JadwalLogo from '../components/JadwalLogo';
 
 export default function Login() {
   const [identifier, setIdentifier] = useState('');
@@ -44,19 +45,36 @@ export default function Login() {
     }
   };
 
-  const inputClass = 'w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white transition-all';
+  const inputClass = 'w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white transition-all';
 
   return (
-    <div className="flex justify-center items-center min-h-screen bg-slate-50 font-sans p-4">
-      <div className="bg-white p-8 rounded-lg shadow-md w-full max-w-md border border-slate-200">
+    <main className="flex justify-center items-center min-h-screen bg-slate-50 font-sans p-4">
+      <div className="bg-white p-6 sm:p-8 rounded-lg shadow-md w-full max-w-md border border-slate-200">
 
-        <p className="text-center text-xs font-bold tracking-widest text-blue-600 mb-2">
-          JADWAL
-        </p>
+        <header className="flex flex-col items-center mb-8">
+          <JadwalLogo
+            size={76}
+            animated={submitting}
+          />
 
-        <h2 className="text-center text-2xl font-bold text-slate-800 tracking-wider mb-6">
-          SYSTEM GATEWAY
-        </h2>
+          <h1 className="mt-3 text-2xl font-black tracking-[0.25em] text-slate-900">
+            JADWAL
+          </h1>
+
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-indigo-600">
+            Optimizing Order
+          </p>
+
+          <div className="w-12 h-px bg-slate-200 my-5" />
+
+          <h2 className="text-center text-lg font-bold text-slate-800 tracking-wider">
+            SYSTEM GATEWAY
+          </h2>
+
+          <p className="mt-2 text-center text-xs text-slate-500">
+            Academic Timetable System
+          </p>
+        </header>
 
         {error && (
           <div role="alert" className="bg-red-50 text-red-700 text-sm p-3 rounded-md mb-4 border-l-4 border-red-600">
@@ -70,7 +88,11 @@ export default function Login() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form
+          onSubmit={handleSubmit}
+          className="space-y-5"
+          aria-busy={submitting}
+        >
           <div>
             <label htmlFor="identifier" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
               Username, email or verified phone
@@ -110,6 +132,7 @@ export default function Login() {
               <button
                 type="button"
                 onClick={() => setShowPassword(value => !value)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500"
               >
                 {showPassword ? 'HIDE' : 'SHOW'}
@@ -120,13 +143,13 @@ export default function Login() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded font-bold tracking-widest text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold tracking-widest text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {submitting ? 'AUTHENTICATING...' : 'ENTER SYSTEM'}
           </button>
 
           {submitting && (
-            <p className="text-center text-xs text-slate-500">
+            <p role="status" className="text-center text-xs text-slate-500">
               Please wait. The server may take a moment to start.
             </p>
           )}
@@ -134,11 +157,11 @@ export default function Login() {
 
         <p className="mt-5 text-center text-xs text-slate-500">
           New student?{' '}
-          <Link to="/signup" className="font-bold text-blue-600">
+          <Link to="/signup" className="font-bold text-indigo-600">
             CREATE AN ACCOUNT
           </Link>
         </p>
       </div>
-    </div>
+    </main>
   );
 }

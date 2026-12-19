@@ -1,0 +1,40 @@
+.jadwal-logo {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.jadwal-logo--animated .jadwal-logo__tile {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: jadwal-optimize 2s ease-in-out infinite;
+}
+
+@keyframes jadwal-optimize {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  20% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+
+  40% {
+    opacity: 1;
+    transform: scale(1);
+    fill: #4F46E5;
+  }
+
+  65% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jadwal-logo--animated .jadwal-logo__tile {
+    animation: none;
+  }
+}

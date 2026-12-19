@@ -1,3 +1,4 @@
+import JadwalLogo from '../components/JadwalLogo';
 import { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -15,7 +16,7 @@ const INITIAL_FORM = {
   department: '',
 };
 
-const inputClass = 'w-full rounded border border-slate-300 bg-slate-50 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600';
+const inputClass = 'w-full rounded border border-slate-300 bg-slate-50 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-600';
 
 const labelClass = 'block mb-1 text-xs font-bold uppercase tracking-wider text-slate-700';
 
@@ -137,13 +138,26 @@ export default function Signup() {
         onSubmit={handleSubmit}
         className="w-full max-w-lg rounded-lg border border-slate-200 bg-white p-6 sm:p-8 shadow-md"
       >
-        <p className="mb-2 text-center text-xs font-bold tracking-widest text-blue-600">
-          JADWAL
-        </p>
+        <header className="flex flex-col items-center mb-6">
+          <JadwalLogo
+            size={68}
+            animated={submitting || loadingDepartments}
+          />
 
-        <h1 className="mb-6 text-center text-2xl font-bold tracking-wider text-slate-800">
-          STUDENT SIGNUP
-        </h1>
+          <h1 className="mt-3 text-2xl font-black tracking-[0.25em] text-slate-900">
+            JADWAL
+          </h1>
+
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-indigo-600">
+            Optimizing Order
+          </p>
+
+          <div className="w-12 h-px bg-slate-200 my-5" />
+
+          <h2 className="text-lg font-bold tracking-wider text-slate-800">
+            STUDENT SIGNUP
+          </h2>
+        </header>
 
         {error && (
           <div role="alert" className="mb-4 rounded border-l-4 border-red-600 bg-red-50 p-3 text-sm text-red-700">
@@ -219,7 +233,7 @@ export default function Signup() {
                 <button
                   type="button"
                   onClick={loadDepartments}
-                  className="ml-2 font-bold text-blue-600"
+                  className="ml-2 font-bold text-indigo-600"
                 >
                   RETRY
                 </button>
@@ -284,7 +298,7 @@ export default function Signup() {
               !!departmentError ||
               !departments.length
             }
-            className="w-full rounded bg-blue-600 hover:bg-blue-700 py-3 text-sm font-bold tracking-widest text-white disabled:opacity-50"
+            className="w-full rounded bg-indigo-600 hover:bg-indigo-700 py-3 text-sm font-bold tracking-widest text-white disabled:opacity-50"
           >
             {submitting
               ? 'CREATING ACCOUNT...'
@@ -293,7 +307,7 @@ export default function Signup() {
         </fieldset>
 
         <p className="mt-5 text-center text-xs text-slate-500">
-          <Link to="/login" className="font-bold text-blue-600">
+          <Link to="/login" className="font-bold text-indigo-600">
             BACK TO LOGIN
           </Link>
         </p>

@@ -1,3 +1,4 @@
+import JadwalLoader from './JadwalLoader';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
@@ -16,14 +17,10 @@ export default function ProtectedRoute({
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="text-center">
-          <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
-          <p className="text-sm text-slate-500">
-            Connecting to Jadwal...
-          </p>
-        </div>
-      </div>
+      <JadwalLoader
+        fullscreen
+        message="Connecting to Jadwal..."
+      />
     );
   }
 
@@ -41,7 +38,7 @@ export default function ProtectedRoute({
 
           <button
             onClick={restore}
-            className="rounded bg-blue-600 px-5 py-2 text-sm font-bold text-white"
+            className="rounded bg-indigo-600 px-5 py-2 text-sm font-bold text-white"
           >
             RETRY CONNECTION
           </button>
