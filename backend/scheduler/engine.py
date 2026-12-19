@@ -1,15 +1,37 @@
 import math
 import random
+import time
 
 
 class TimetableEngine:
-    def __init__(self, initial_temp=1000.0, cooling_rate=0.95, min_temp=0.01, constraint_weights=None):
+    def __init__(
+        self,
+        initial_temp=1000.0,
+        cooling_rate=0.95,
+        min_temp=0.01,
+        constraint_weights=None,
+        iterations_per_temperature=500
+    ):
+        if not all(math.isfinite(v) for v in (
+            initial_temp, cooling_rate, min_temp
+        )):
+            raise ValueError("Invalid temperature parameters.")
+
+        if not 0 < min_temp < initial_temp:
+            raise ValueError("Invalid temperature range.")
+
+        if not 0 < cooling_rate < 1:
+            raise ValueError("Invalid cooling rate.")
+
+        if not 1 <= iterations_per_temperature <= 5000:
+            raise ValueError("Invalid iteration count.")
+
         self.initial_temp = initial_temp
         self.cooling_rate = cooling_rate
         self.min_temp = min_temp
+        self.iterations_per_temperature = iterations_per_temperature
 
-        # Default weights — overridden by ConstraintSetting from DB
-        default = {
+        self.w = {
             'venue_clash': 1000,
             'cohort_clash': 1000,
             'venue_capacity': 200,
@@ -19,190 +41,483 @@ class TimetableEngine:
             'saturday_lectures': 50,
             'idle_gaps': 30,
         }
+
         if constraint_weights:
-            default.update(constraint_weights)
-        self.w = default
+            self.w.update(constraint_weights)
 
-    def run_optimization(self, sessions_data, venues, level_cohorts, total_lecturers):
-        venue_ids = [v.id for v in venues]
-        venue_caps = {v.id: v.capacity for v in venues}
+        if any(
+            not math.isfinite(v) or v < 0
+            for v in self.w.values()
+        ):
+            raise ValueError("Invalid constraint weights.")
 
-        # Cache venue department ownership mappings
-        venue_depts = {v.id: v.department_id for v in venues}
-        cohort_caps = {c.id: c.student_count for c in level_cohorts}
+        self.last_metrics = {}
 
-        # Build course level and department constraints metadata registries
-        course_levels = {}
-        course_depts = {}
-        course_offering_depts = {}
-
-        for s in sessions_data:
-            c_id = s['course_id']
-            course_levels[c_id] = s.get('level', '100L')
-            course_depts[c_id] = s.get('course_dept_id', None)
-            course_offering_depts[c_id] = s.get('offering_dept_ids', [])
-
-        current_state = self._generate_initial_state(sessions_data, venue_ids)
-        current_energy = self.calculate_energy(
-            current_state, venue_caps, cohort_caps,
-            venue_depts, course_levels, course_depts, course_offering_depts
-        )
-
-        best_state = [dict(s) for s in current_state]
-        best_energy = current_energy
-
-        temp = self.initial_temp
-
-        while temp > self.min_temp:
-            for _ in range(500):
-                neighbor_state = self._generate_neighbor(current_state, venue_ids)
-                neighbor_energy = self.calculate_energy(
-                    neighbor_state, venue_caps, cohort_caps,
-                    venue_depts, course_levels, course_depts, course_offering_depts
-                )
-
-                delta_e = neighbor_energy - current_energy
-
-                if delta_e < 0 or random.uniform(0.0, 1.0) < math.exp(-delta_e / temp):
-                    current_state = neighbor_state
-                    current_energy = neighbor_energy
-
-                    if current_energy < best_energy:
-                        best_state = [dict(s) for s in current_state]
-                        best_energy = current_energy
-
-            temp *= self.cooling_rate
-
-        return best_state, best_energy
+        self._time_cache = {
+            duration: [
+                start for start in range(10)
+                if start + duration <= 10
+                and 5 not in range(start, start + duration)
+            ]
+            for duration in range(1, 6)
+        }
 
     def _allowed_time_slots(self, duration):
-        if not isinstance(duration, int) or not 1 <= duration <= 5:
+        if duration not in self._time_cache:
             raise ValueError("Invalid session duration.")
 
-        return [
-            start
-            for start in range(10)
-            if start + duration <= 10
-            and 5 not in range(start, start + duration)
-        ]
+        return self._time_cache[duration]
+
+    def _eligible(self, level, department, offerings, venue_department):
+        if level == '100L':
+            return venue_department is None
+
+        if level == '200L':
+            if len(offerings) > 1:
+                return venue_department is None
+
+            if len(offerings) == 1:
+                return venue_department in (
+                    None, next(iter(offerings))
+                )
+
+        if level in ('300L', '400L'):
+            return (
+                venue_department is not None
+                and venue_department == department
+            )
+
+        return True
 
     def _generate_initial_state(self, sessions_data, venue_ids):
         state = []
-        for s in sessions_data:
-            duration = int(s.get('duration', 1) or 1)
-            session_time = random.choice(self._allowed_time_slots(duration))
+
+        for session in sessions_data:
+            duration = int(session.get('duration', 1))
+
             state.append({
-                'course_id': s['course_id'],
-                'group_kind': s.get('group_kind', 'COHORT'),
-                'cohort_ids': s['cohort_ids'],
-                'venue_id': random.choice(venue_ids) if venue_ids else None,
-                'day_index': random.randint(0, 5),
-                'time_slot_index': session_time,
-                'duration': duration
+                **session,
+                'group_kind': session.get('group_kind', 'COHORT'),
+                'duration': duration,
+                'venue_id': random.choice(venue_ids),
+                'day_index': random.randrange(6),
+                'time_slot_index': random.choice(
+                    self._allowed_time_slots(duration)
+                ),
             })
+
         return state
 
     def _generate_neighbor(self, current_state, venue_ids):
-        neighbor = [dict(s) for s in current_state]
-        idx = random.randint(0, len(neighbor) - 1)
-        session = neighbor[idx]
+        if not current_state:
+            return []
 
-        operation = random.choice(['TIME', 'VENUE'])
+        neighbor = current_state.copy()
+        index = random.randrange(len(neighbor))
+        session = dict(neighbor[index])
 
-        if operation == 'TIME':
-            session['day_index'] = random.randint(0, 5)
-            session['time_slot_index'] = random.choice(self._allowed_time_slots(int(session.get('duration', 1) or 1)))
-        elif operation == 'VENUE' and venue_ids:
+        if random.randrange(2):
             session['venue_id'] = random.choice(venue_ids)
+        else:
+            session['day_index'] = random.randrange(6)
+            session['time_slot_index'] = random.choice(
+                self._allowed_time_slots(session['duration'])
+            )
 
+        neighbor[index] = session
         return neighbor
 
-    def calculate_energy(self, state, venue_caps, cohort_caps,
-                         venue_depts=None, course_levels=None, course_depts=None, course_offering_depts=None):
-        w = self.w
-        hard_penalty = 0
-        soft_penalty = 0
+    def _prepare(
+        self, sessions, venue_caps, cohort_caps,
+        venue_depts=None, course_levels=None,
+        course_depts=None, course_offering_depts=None
+    ):
+        prepared = []
 
-        venue_grid = {}
-        cohort_grid = {}
-        course_days = {}
+        for session in sessions:
+            course = session['course_id']
+            kind = session.get('group_kind', 'COHORT')
+            cohorts = tuple(sorted(set(session['cohort_ids'])))
 
-        for session in state:
-            d = session['day_index']
-            t_start = session['time_slot_index']
-            dur = session['duration']
-            v_id = session['venue_id']
-            group_kind = session.get('group_kind', 'COHORT')
-            cohort_ids = session['cohort_ids']
-            cr_id = session['course_id']
+            level = session.get(
+                'level', (course_levels or {}).get(course)
+            )
 
-            # GSU Hierarchical Level-Based Venue Constraints Check Logic
-            if v_id and venue_depts and course_levels:
-                c_level = course_levels.get(cr_id)
-                v_dept = venue_depts.get(v_id)
-                c_dept = course_depts.get(cr_id)
-                c_offerings = course_offering_depts.get(cr_id, [])
+            department = session.get(
+                'course_dept_id',
+                (course_depts or {}).get(course)
+            )
 
-                # Rule 1: 100L courses must be in general Faculty-wide venues only (v_dept is None)
-                if c_level == '100L' and v_dept is not None:
-                    hard_penalty += w['venue_clash']
+            offerings = session.get(
+                'offering_dept_ids',
+                (course_offering_depts or {}).get(course, [])
+            )
 
-                # Rule 2: 200L conditional isolation parameters
-                elif c_level == '200L':
-                    # If multiple separate departments offer it, force into Faculty-wide (v_dept is None)
-                    if len(c_offerings) > 1:
-                        if v_dept is not None:
-                            hard_penalty += w['venue_clash']
-                    # If only one department offers it, lock it strictly to that department's room
-                    elif len(c_offerings) == 1:
-                        target_dept_id = c_offerings[0]
-                        if v_dept is not None and v_dept != target_dept_id:
-                            hard_penalty += w['venue_clash']
+            population = (
+                sum(cohort_caps.get(c, 0) for c in cohorts)
+                if kind == 'COHORT' else 0
+            )
 
-                # Rule 3 & 4: 300L/400L exclusive departmental rooms rule enforcement
-                elif c_level in ['300L', '400L']:
-                    if v_dept is None or v_dept != c_dept:
-                        hard_penalty += w['venue_clash']
+            eligible = [
+                venue for venue in venue_caps
+                if venue_depts is None or self._eligible(
+                    level, department, offerings,
+                    venue_depts.get(venue)
+                )
+            ]
 
-            # Venue capacity soft constraint
-            if v_id and cohort_ids and group_kind == 'COHORT':
-                max_cohort_size = max(cohort_caps.get(c, 0) for c in cohort_ids)
-                if max_cohort_size > venue_caps.get(v_id, 0):
-                    soft_penalty += w['venue_capacity']
+            eligible_set = set(eligible)
 
-            # Saturday soft penalty
-            if d == 5:
-                soft_penalty += w['saturday_lectures']
+            prepared.append({
+                'cohorts': tuple((kind, c) for c in cohorts),
+                'split': (course, kind, cohorts),
+                'eligible': eligible,
+                'venue_violations': {
+                    venue: int(venue not in eligible_set)
+                    for venue in venue_caps
+                },
+                'capacity_violations': {
+                    venue: int(population > capacity)
+                    for venue, capacity in venue_caps.items()
+                },
+            })
 
-            split_key = (cr_id, group_kind, tuple(sorted(cohort_ids)))
-            if split_key not in course_days:
-                course_days[split_key] = []
-            course_days[split_key].append(d)
+        return prepared
 
-            occupied_slots = range(t_start, t_start + dur)
+    def evaluate(
+        self, state, venue_caps, cohort_caps,
+        venue_depts=None, course_levels=None,
+        course_depts=None, course_offering_depts=None
+    ):
+        prepared = self._prepare(
+            state, venue_caps, cohort_caps,
+            venue_depts, course_levels,
+            course_depts, course_offering_depts
+        )
 
-            for t in occupied_slots:
-                if t >= 10:
-                    hard_penalty += w['lecture_hours']
-                    continue
+        ledger = _EnergyLedger(self.w)
 
-                if t == 5:
-                    hard_penalty += w['faculty_break']
+        for session, metadata in zip(state, prepared):
+            ledger.change(session, metadata, 1)
 
-                if v_id:
-                    v_key = (v_id, d, t)
-                    if v_key in venue_grid:
-                        hard_penalty += w['venue_clash']
-                    venue_grid[v_key] = True
+        return ledger.metrics()
 
-                for c_id in cohort_ids:
-                    c_key = (group_kind, c_id, d, t)
-                    if c_key in cohort_grid:
-                        hard_penalty += w['cohort_clash']
-                    cohort_grid[c_key] = True
+    def calculate_energy(
+        self, state, venue_caps, cohort_caps,
+        venue_depts=None, course_levels=None,
+        course_depts=None, course_offering_depts=None
+    ):
+        return self.evaluate(
+            state, venue_caps, cohort_caps,
+            venue_depts, course_levels,
+            course_depts, course_offering_depts
+        )['energy']
 
-        for split_key, days in course_days.items():
-            if len(days) > 1 and len(set(days)) < len(days):
-                soft_penalty += w['same_day_split']
+    def run_optimization(
+        self,
+        sessions_data,
+        venues,
+        level_cohorts,
+        total_lecturers=0,
+        progress_callback=None
+    ):
+        started = time.monotonic()
 
-        return hard_penalty + soft_penalty
+        sessions_data = list(sessions_data)
+        venues = list(venues)
+
+        if not sessions_data:
+            raise ValueError("No sessions to optimize.")
+
+        if not venues:
+            raise ValueError("No venues available.")
+
+        venue_ids = [v.id for v in venues]
+        venue_caps = {v.id: v.capacity for v in venues}
+        venue_depts = {v.id: v.department_id for v in venues}
+        cohort_caps = {
+            c.id: c.student_count for c in level_cohorts
+        }
+
+        stages = math.ceil(
+            (
+                math.log(self.min_temp)
+                - math.log(self.initial_temp)
+            ) / math.log(self.cooling_rate)
+        )
+
+        total_iterations = (
+            stages * self.iterations_per_temperature
+        )
+
+        if total_iterations > 2000000:
+            raise ValueError("Optimization budget is too large.")
+
+        prepared = self._prepare(
+            sessions_data, venue_caps,
+            cohort_caps, venue_depts
+        )
+
+        current = self._generate_initial_state(
+            sessions_data, venue_ids
+        )
+
+        # Start with eligible venues wherever possible.
+        for session, metadata in zip(current, prepared):
+            if metadata['eligible']:
+                session['venue_id'] = random.choice(
+                    metadata['eligible']
+                )
+
+        ledger = _EnergyLedger(self.w)
+
+        for session, metadata in zip(current, prepared):
+            ledger.change(session, metadata, 1)
+
+        best = current.copy()
+        best_metrics = ledger.metrics()
+        best_rank = (ledger.hard, ledger.energy)
+
+        temperature = self.initial_temp
+        iteration = 0
+
+        def report(completed=False):
+            self.last_metrics = {
+                **best_metrics,
+                'iteration': iteration,
+                'total_iterations': total_iterations,
+                'temperature': temperature,
+                'progress': (
+                    100 if completed else
+                    min(99, round(
+                        iteration / total_iterations * 100, 2
+                    ))
+                ),
+                'elapsed_seconds': round(
+                    time.monotonic() - started, 2
+                ),
+                'sessions_generated': len(best),
+                'completed': completed,
+            }
+
+            if progress_callback:
+                progress_callback(dict(self.last_metrics))
+
+        report()
+        last_report = time.monotonic()
+
+        for _ in range(stages):
+            if best_rank == (0, 0):
+                break
+
+            for _ in range(self.iterations_per_temperature):
+                iteration += 1
+
+                index = random.randrange(len(current))
+                old = current[index]
+                metadata = prepared[index]
+                new = dict(old)
+
+                if random.randrange(2):
+                    new['venue_id'] = random.choice(
+                        metadata['eligible'] or venue_ids
+                    )
+                else:
+                    new['day_index'] = random.randrange(6)
+                    new['time_slot_index'] = random.choice(
+                        self._allowed_time_slots(new['duration'])
+                    )
+
+                old_energy = ledger.energy
+
+                # Remove old lecture contribution.
+                ledger.change(old, metadata, -1)
+
+                # Add proposed lecture contribution.
+                ledger.change(new, metadata, 1)
+
+                delta = ledger.energy - old_energy
+
+                if (
+                    delta <= 0
+                    or random.random() < math.exp(
+                        -delta / temperature
+                    )
+                ):
+                    current[index] = new
+
+                    rank = (ledger.hard, ledger.energy)
+
+                    if rank < best_rank:
+                        best_rank = rank
+                        best = current.copy()
+                        best_metrics = ledger.metrics()
+
+                else:
+                    # Reject move and restore previous state.
+                    ledger.change(new, metadata, -1)
+                    ledger.change(old, metadata, 1)
+
+                if best_rank == (0, 0):
+                    break
+
+            temperature *= self.cooling_rate
+
+            now = time.monotonic()
+
+            if now - last_report >= 1:
+                report()
+                last_report = now
+
+        report(completed=True)
+
+        return best, best_metrics['energy']
+
+
+class _EnergyLedger:
+    HARD_KEYS = (
+        'venue_clash',
+        'venue_eligibility',
+        'cohort_clash',
+        'faculty_break',
+        'lecture_hours',
+    )
+
+    SOFT_KEYS = (
+        'venue_capacity',
+        'same_day_split',
+        'saturday_lectures',
+    )
+
+    def __init__(self, weights):
+        self.weights = dict(weights)
+        self.weights['venue_eligibility'] = weights['venue_clash']
+
+        self.counts = {
+            key: 0
+            for key in self.HARD_KEYS + self.SOFT_KEYS
+        }
+
+        self.venue_grid = {}
+        self.cohort_grid = {}
+        self.course_days = {}
+
+        self.energy = 0
+        self.hard = 0
+
+    def adjust(self, key, amount):
+        if not amount:
+            return
+
+        self.counts[key] += amount
+        self.energy += amount * self.weights[key]
+
+        if key in self.HARD_KEYS:
+            self.hard += amount
+
+    def occupancy(self, grid, key, constraint, direction):
+        previous = grid.get(key, 0)
+        updated = previous + direction
+
+        # Number of excess simultaneous occupancies.
+        difference = (
+            max(0, updated - 1)
+            - max(0, previous - 1)
+        )
+
+        self.adjust(constraint, difference)
+
+        if updated:
+            grid[key] = updated
+        else:
+            grid.pop(key, None)
+
+    def change(self, session, metadata, direction):
+        day = session['day_index']
+        start = session['time_slot_index']
+        duration = session['duration']
+        venue = session['venue_id']
+
+        self.adjust(
+            'venue_eligibility',
+            direction * metadata['venue_violations'].get(
+                venue, 1
+            )
+        )
+
+        self.adjust(
+            'venue_capacity',
+            direction * metadata['capacity_violations'].get(
+                venue, 0
+            )
+        )
+
+        if day == 5:
+            self.adjust('saturday_lectures', direction)
+
+        if not 0 <= day <= 5 or duration < 1:
+            self.adjust('lecture_hours', direction)
+
+        self.occupancy(
+            self.course_days,
+            (metadata['split'], day),
+            'same_day_split',
+            direction
+        )
+
+        for hour in range(start, start + duration):
+            if not 0 <= hour < 10:
+                self.adjust('lecture_hours', direction)
+                continue
+
+            if hour == 5:
+                self.adjust('faculty_break', direction)
+
+            if venue is not None:
+                self.occupancy(
+                    self.venue_grid,
+                    (venue, day, hour),
+                    'venue_clash',
+                    direction
+                )
+
+            for cohort in metadata['cohorts']:
+                self.occupancy(
+                    self.cohort_grid,
+                    (cohort, day, hour),
+                    'cohort_clash',
+                    direction
+                )
+
+    def metrics(self):
+        hard = {
+            key: self.counts[key]
+            for key in self.HARD_KEYS
+            if self.counts[key]
+        }
+
+        soft = {
+            key: self.counts[key]
+            for key in self.SOFT_KEYS
+            if self.counts[key]
+        }
+
+        hard_penalty = sum(
+            count * self.weights[key]
+            for key, count in hard.items()
+        )
+
+        soft_penalty = sum(
+            count * self.weights[key]
+            for key, count in soft.items()
+        )
+
+        return {
+            'hard_conflicts': sum(hard.values()),
+            'soft_conflicts': sum(soft.values()),
+            'hard_penalty': hard_penalty,
+            'soft_penalty': soft_penalty,
+            'energy': hard_penalty + soft_penalty,
+            'hard_breakdown': hard,
+            'soft_breakdown': soft,
+        }

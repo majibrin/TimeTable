@@ -396,3 +396,48 @@ class SessionSlot(models.Model):
     def __str__(self):
         venue_name = self.venue.name if self.venue else "TBD"
         return f"{self.course.code} | {venue_name} ({self.day} {self.start_time})"
+
+
+class GenerationJob(models.Model):
+    class Status(models.TextChoices):
+        QUEUED = 'QUEUED', 'Queued'
+        RUNNING = 'RUNNING', 'Running'
+        COMPLETED = 'COMPLETED', 'Completed'
+        FAILED = 'FAILED', 'Failed'
+
+    semester = models.ForeignKey(
+        Semester,
+        on_delete=models.CASCADE,
+        related_name='generation_jobs'
+    )
+
+    requested_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True
+    )
+
+    status = models.CharField(
+        max_length=12,
+        choices=Status.choices,
+        default=Status.QUEUED
+    )
+
+    metrics = models.JSONField(default=dict)
+    parameters = models.JSONField(default=dict)
+    error = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['semester'],
+                condition=models.Q(
+                    status__in=['QUEUED', 'RUNNING']
+                ),
+                name='unique_active_generation_per_semester'
+            )
+        ]

@@ -1,6 +1,11 @@
 from django.urls import path
 
 from . import views, user_views
+from .generation_views import (
+    GenerationStartView,
+    GenerationStatusView,
+    LatestGenerationView,
+)
 from .auth_views import (
     ProfileView,
     LoginView,
@@ -49,7 +54,9 @@ urlpatterns = [
     path('timeslots/', views.timeslot_list),
     path('constraints/', views.constraint_list),
     path('constraints/<int:pk>/', views.update_constraint),
-    path('generate/', views.generate_timetable_trigger),
+    path('generate/', GenerationStartView.as_view()),
+    path('generate/latest/', LatestGenerationView.as_view()),
+    path('generate/<int:pk>/', GenerationStatusView.as_view()),
     path('publish/', views.publish_timetable),
 
     # CSV imports

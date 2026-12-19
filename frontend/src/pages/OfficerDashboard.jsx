@@ -2,6 +2,7 @@ import { logoutUser } from '../context/AuthActions';
 import React, { useState, useEffect } from 'react';
 import API from '../api/client';
 import TimetableGrid from '../components/TimetableGrid';
+import GenerationMonitor from '../components/GenerationMonitor';
 import { exportTimetablePdf } from '../utils/exportPdf';
 
 const TABS = ['TIMETABLE', 'COURSES', 'VENUES', 'GROUPS', 'DEPARTMENTS', 'PENDING REVIEW'];
@@ -11,7 +12,7 @@ const STATUS_COLORS = {
   REJECTED: 'bg-red-50 text-red-600',
 };
 const LEVELS = ['100L', '200L', '300L', '400L', '500L'];
-const VIEW_LEVELS = ['ALL', '100L', '200L', '300L', '400L'];
+const VIEW_LEVELS = ['ALL', ...LEVELS];
 const SCHEMES = [
   { value: 'GENERAL', label: 'General Group' },
   { value: 'COURSE_SPECIFIC', label: 'Course-Specific Group' },
@@ -31,6 +32,8 @@ export default function OfficerDashboard() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [generating, setGenerating] = useState(false);
+  const [generationJob, setGenerationJob] = useState(null);
+  const [publishing, setPublishing] = useState(false);
   const [selectedLevel, setSelectedLevel] = useState('ALL');
   const [openAssign, setOpenAssign] = useState(null);
   const [assignSelections, setAssignSelections] = useState({});
@@ -62,8 +65,20 @@ export default function OfficerDashboard() {
         API.get('groups/'),
         API.get('faculties/'),
       ]);
-      setSchedules(slotsRes.data.map(slot => ({
-        course_code: (slot.course_detail || '').split(' - ')[0] || `ID:${slot.course}`,
+      const activeSlots = slotsRes.data.filter(
+        slot => !slot.is_published
+      );
+
+      const visibleSlots = activeSlots.length
+        ? activeSlots
+        : slotsRes.data.filter(slot => slot.is_published);
+
+      setSchedules(visibleSlots.map(slot => ({
+        id: slot.id,
+        is_published: slot.is_published,
+        semester: slot.semester,
+        course_title: slot.course_title,
+        course_code: slot.course_code || (slot.course_detail || '').split(' - ')[0] || `ID:${slot.course}`,
         room: slot.venue_name || 'TBD',
         student_group_detail: slot.student_group_detail,
         level: (slot.student_group_detail || slot.cohort_detail || '').match(/\b\d{3}L\b/)?.[0] || '',
@@ -91,16 +106,84 @@ export default function OfficerDashboard() {
     setTimeout(() => { setSuccess(''); setError(''); }, 4000);
   };
 
+  useEffect(() => {
+    let active = true;
+
+    API.get('generate/latest/').then(res => {
+      if (
+        active &&
+        res.data &&
+        ['QUEUED', 'RUNNING'].includes(res.data.status)
+      ) {
+        setGenerationJob(res.data);
+        setGenerating(true);
+      }
+    }).catch(() => {});
+
+    return () => { active = false; };
+  }, []);
+
+  const jobId = generationJob?.id;
+
+  useEffect(() => {
+    if (!jobId || !generating) return;
+
+    let cancelled = false;
+    let timer;
+
+    const poll = async () => {
+      try {
+        const res = await API.get(`generate/${jobId}/`);
+
+        if (cancelled) return;
+
+        setGenerationJob(res.data);
+
+        if (['COMPLETED', 'FAILED'].includes(res.data.status)) {
+          setGenerating(false);
+
+          if (res.data.status === 'COMPLETED') {
+            await fetchAll();
+          }
+
+          return;
+        }
+      } catch {
+        if (cancelled) return;
+      }
+
+      if (!cancelled) {
+        timer = setTimeout(poll, 2000);
+      }
+    };
+
+    poll();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [jobId, generating]);
+
   const handleGenerate = async () => {
-    if (!window.confirm('Generate new timetable? Current slots will be replaced.')) return;
+    if (generating) return;
+
+    if (!window.confirm(
+      'Generate a new draft? Published timetables will be preserved.'
+    )) return;
+
     setGenerating(true);
+
     try {
-      const res = await API.post('generate/', { initial_temperature: 1000.0, cooling_rate: 0.95, min_temperature: 0.01 });
-      msg(true, `Generated. Conflicts: ${res.data.hard_conflicts}. Sessions: ${res.data.sessions_generated}`);
-      await fetchAll();
+      const res = await API.post('generate/', {
+        initial_temperature: 1000,
+        cooling_rate: 0.95,
+        min_temperature: 0.01
+      });
+
+      setGenerationJob(res.data);
     } catch (e) {
       msg(false, e.response?.data?.error || 'Generation failed');
-    } finally {
       setGenerating(false);
     }
   };
@@ -117,12 +200,22 @@ export default function OfficerDashboard() {
   };
 
   const handlePublish = async () => {
-    if (!window.confirm('Publish timetable? It will be visible to all users.')) return;
+    if (generating || publishing) return;
+
+    if (!window.confirm(
+      'Publish this draft and replace the current semester timetable?'
+    )) return;
+
+    setPublishing(true);
+
     try {
       const res = await API.post('publish/');
       msg(true, `Published ${res.data.slots_published} slots`);
+      await fetchAll();
     } catch (e) {
-      msg(false, 'Publish failed');
+      msg(false, e.response?.data?.error || 'Publish failed');
+    } finally {
+      setPublishing(false);
     }
   };
 
@@ -399,35 +492,22 @@ export default function OfficerDashboard() {
       {/* Row 2: Action Buttons */}
       <div className="bg-white border-b border-slate-200 px-4 py-2">
         <div className="max-w-7xl mx-auto flex flex-nowrap sm:flex-wrap items-center gap-1 sm:gap-2 overflow-x-auto">
-          <button onClick={handleGenerate} disabled={generating}
+          <button onClick={handleGenerate} disabled={generating || publishing}
             className="px-3 py-1.5 text-[10px] sm:text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors disabled:opacity-50 whitespace-nowrap">
             {generating ? 'GENERATING...' : 'GENERATE'}
           </button>
-          <button onClick={handleExport} disabled={generating}
+          <button onClick={handleExport} disabled={generating || publishing}
             className="px-3 py-1.5 text-[10px] sm:text-xs font-bold border border-slate-300 hover:bg-slate-50 text-slate-700 rounded transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
             EXPORT PDF
           </button>
-          <button onClick={handlePublish} disabled={generating}
+          <button onClick={handlePublish} disabled={generating || publishing}
             className="px-3 py-1.5 text-[10px] sm:text-xs font-bold bg-green-600 hover:bg-green-700 text-white rounded transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
-            PUBLISH
+            {publishing ? 'PUBLISHING...' : 'PUBLISH'}
           </button>
         </div>
       </div>
 
-      {generating && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-[1px]">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-white/10 p-6 shadow-2xl">
-            <div className="mb-4 flex items-center justify-center gap-3 text-white">
-              <div className="h-8 w-8 animate-spin rounded-full border-4 border-white/30 border-t-white" aria-label="loading" />
-              <span className="text-sm font-bold uppercase tracking-[0.2em]">Generating timetable</span>
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
-              <div className="h-full w-full animate-[pulse_1.5s_ease-in-out_infinite] rounded-full bg-gradient-to-r from-blue-300 via-cyan-300 to-blue-500" />
-            </div>
-            <p className="mt-3 text-center text-[10px] uppercase tracking-[0.2em] text-slate-200">Please wait while the optimisation completes</p>
-          </div>
-        </div>
-      )}
+      
 
       {/* Row 3: Tabs */}
       <div className="border-b border-slate-200 bg-white px-4">
@@ -1018,17 +1098,12 @@ export default function OfficerDashboard() {
           </div>
         )}
       </div>
-      {generating && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70" role="status" aria-live="polite">
-          <div className="w-full max-w-sm rounded-xl bg-white p-6 text-center shadow-2xl">
-            <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
-            <p className="text-sm font-bold text-slate-800">Generating timetable...</p>
-            <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-200">
-              <div className="h-full w-2/5 animate-pulse rounded-full bg-blue-600" />
-            </div>
-          </div>
-        </div>
-      )}
+      
+
+      <GenerationMonitor
+        job={generationJob}
+        onClose={() => setGenerationJob(null)}
+      />
     </div>
   );
 }

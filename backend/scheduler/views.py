@@ -713,7 +713,7 @@ def import_venues_csv(request):
 # ─── Generation ───────────────────────────────────────────────────────────────
 
 @csrf_exempt
-def generate_timetable_trigger(request):
+def generate_timetable_trigger(request, job=None):
     if request.method != 'POST':
         return JsonResponse({"error": "Method not allowed"}, status=405)
     user, err = require_roles(request, ['SUPER_ADMIN', 'TIMETABLE_OFFICER'])
@@ -745,7 +745,16 @@ def generate_timetable_trigger(request):
         if key:
             constraint_weights[key] = cs.weight if cs.enabled else 0
 
-    active_semester = Semester.objects.filter(is_active=True).first()
+    active_semester = (
+        job.semester if job else
+        Semester.objects.filter(is_active=True).first()
+    )
+
+    if not active_semester:
+        return JsonResponse(
+            {"error": "No active semester configured."},
+            status=400
+        )
 
     courses = Course.objects.filter(status='APPROVED').prefetch_related(
         'cohorts', 'student_groups', 'student_groups__departments'
@@ -858,11 +867,19 @@ def generate_timetable_trigger(request):
             constraint_weights=constraint_weights
         )
         optimized_state, final_energy = engine.run_optimization(
-            sessions_to_optimize, venues, level_cohorts, 0
+            sessions_to_optimize, venues, level_cohorts, 0,
+            progress_callback=(
+                lambda metrics: type(job).objects.filter(
+                    pk=job.pk
+                ).update(metrics=metrics)
+            ) if job else None
         )
 
         with transaction.atomic():
-            SessionSlot.objects.all().delete()
+            SessionSlot.objects.filter(
+                semester=active_semester,
+                is_published=False
+            ).delete()
             days_lookup = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
             time_hours_lookup = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
 
@@ -896,9 +913,10 @@ def generate_timetable_trigger(request):
 
         return JsonResponse({
             "status": "Optimization completed successfully.",
-            "hard_conflicts": int(final_energy // 1000),
+            "hard_conflicts": engine.last_metrics['hard_conflicts'],
             "final_energy_score": final_energy,
-            "sessions_generated": len(optimized_state)
+            "sessions_generated": len(optimized_state),
+            "metrics": engine.last_metrics
         }, status=200)
 
     except Exception as e:
@@ -907,15 +925,56 @@ def generate_timetable_trigger(request):
 
 # ─── Publish ─────────────────────────────────────────────────────────────────
 
-@csrf_exempt
+@api_view(['POST'])
+@permission_classes([IsTimetableOfficer])
 def publish_timetable(request):
-    if request.method != 'POST':
-        return JsonResponse({"error": "Method not allowed"}, status=405)
-    user, err = require_roles(request, ['SUPER_ADMIN', 'TIMETABLE_OFFICER'])
-    if err:
-        return err
-    count = SessionSlot.objects.filter(is_published=False).update(is_published=True)
-    return JsonResponse({"status": "Published", "slots_published": count})
+    from .models import GenerationJob
+
+    with transaction.atomic():
+        semester = Semester.objects.select_for_update().filter(
+            is_active=True
+        ).first()
+
+        if not semester:
+            return Response({
+                'error': 'No active semester.'
+            }, status=400)
+
+        job = GenerationJob.objects.filter(
+            semester=semester
+        ).first()
+
+        if not job or job.status != 'COMPLETED':
+            return Response({
+                'error': 'Complete timetable generation first.'
+            }, status=400)
+
+        if job.metrics.get('hard_conflicts') != 0:
+            return Response({
+                'error': 'Resolve hard conflicts before publishing.'
+            }, status=400)
+
+        drafts = SessionSlot.objects.filter(
+            semester=semester,
+            is_published=False
+        )
+
+        if not drafts.exists():
+            return Response({
+                'error': 'No draft timetable available.'
+            }, status=400)
+
+        SessionSlot.objects.filter(
+            semester=semester,
+            is_published=True
+        ).delete()
+
+        count = drafts.update(is_published=True)
+
+    return Response({
+        'status': 'Published',
+        'slots_published': count
+    })
 
 
 # ─── Department / Cohort CSV Import ──────────────────────────────────────────
